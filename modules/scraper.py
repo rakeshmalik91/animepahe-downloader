@@ -821,14 +821,20 @@ def search_anime(client, query, return_all=False):
         q_is_movie = any(x in q_lower for x in ['movie', 'movie:', 'the movie'])
         q_is_sp = bool(re.search(r'\b(?:special|ova|ona|specials|episode one)\b', q_lower))
         
-        # Exact match check - if query matches result exactly after cleaning, skip type penalties
+        # Exact / near-exact match check - if query matches result closely after cleaning, skip type penalties
         exact_match = (q_clean == t_clean)
         substring_match = (q_clean in t_clean)
+        near_exact_movie = (
+            is_movie
+            and not q_is_movie
+            and Levenshtein.ratio(q_clean, t_clean) >= 0.85
+            and not re.search(r'\b(?:the\s+)?movie\b', item_title)
+        )
         
-        # Type penalties/bonuses (skip if exact match - user clearly wants this title)
+        # Type penalties/bonuses (skip if exact or near-exact movie match - user clearly wants this title)
         if not exact_match:
-            if is_movie and not q_is_movie:
-                dist += 60 # Very heavy penalty to avoid movies for series folders
+            if is_movie and not q_is_movie and not near_exact_movie:
+                dist += 30 # Penalty to avoid movies for series folders without burying valid movie titles
             if is_sp and not q_is_sp:
                 dist += 40
         

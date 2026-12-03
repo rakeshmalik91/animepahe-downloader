@@ -529,5 +529,40 @@ class TestScraper(unittest.TestCase):
         mock_sleep.assert_called_with(2)
         mock_mirror.assert_called_once_with(mock_client, exclude_mirror=config.ANIMEPAHE_URL)
 
+    def test_search_anime_near_exact_movie_beats_base_tv(self):
+        mock_client = MagicMock()
+        mock_res = MagicMock()
+        mock_res.status_code = 200
+        mock_res.json.return_value = {
+            "data": [
+                {"session": "tv_op", "title": "One Piece", "type": "TV"},
+                {"session": "mov_sw", "title": "One Piece Film: Strong World", "type": "Movie"},
+                {"session": "sp_sw0", "title": "One Piece Film: Strong World Episode 0", "type": "Special"},
+            ]
+        }
+        mock_client.get.return_value = mock_res
+
+        anime_id, title, api_ok, dist = search_anime(mock_client, "One Piece Strong World")
+        self.assertEqual(anime_id, "mov_sw")
+        self.assertEqual(title, "One Piece Film Strong World")
+        self.assertTrue(api_ok)
+        self.assertLessEqual(dist, config.MAX_DISTANCE_THRESHOLD)
+
+    def test_search_anime_near_exact_movie_without_movie_keyword(self):
+        mock_client = MagicMock()
+        mock_res = MagicMock()
+        mock_res.status_code = 200
+        mock_res.json.return_value = {
+            "data": [
+                {"session": "mov_howl", "title": "Howl's Moving Castle", "type": "Movie"},
+            ]
+        }
+        mock_client.get.return_value = mock_res
+
+        anime_id, title, api_ok, dist = search_anime(mock_client, "Howls Moving Castle")
+        self.assertEqual(anime_id, "mov_howl")
+        self.assertTrue(api_ok)
+        self.assertLessEqual(dist, config.MAX_DISTANCE_THRESHOLD)
+
 if __name__ == "__main__":
     unittest.main()
