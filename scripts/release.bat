@@ -12,12 +12,15 @@ REM  GitHub release titled animepahe-downloader-YYYY.MM.DD with both assets.
 REM  My-IDM's release bundles the animepahe build from this release.
 REM
 REM  Usage:
-REM      scripts\release.bat [--dry-run] [--skip-msi] [--date YYYY.MM.DD]
+REM      scripts\release.bat [--dry-run] [--skip-msi] [--prune-old]
+REM                          [--date YYYY.MM.DD]
 REM
-REM    --dry-run   Build zip/msi only; print the tag/push/upload commands
-REM                that would run. Nothing is tagged or uploaded.
-REM    --skip-msi  Skip the MSI (zip only). Requires no WiX download.
-REM    --date      Release date/tag. Default: today (yyyy.MM.dd).
+REM    --dry-run    Build zip/msi only; print the tag/push/upload commands
+REM                 that would run. Nothing is tagged or uploaded.
+REM    --skip-msi   Skip the MSI (zip only). Requires no WiX download.
+REM    --prune-old  Delete all existing GitHub releases (and their tags,
+REM                 including %TAG% if re-releasing) before uploading.
+REM    --date       Release date/tag. Default: today (yyyy.MM.dd).
 REM
 REM  Requirements: Python on PATH, git. For a full release: gh CLI,
 REM  authenticated (`gh auth login`). WiX v3 binaries are downloaded into
@@ -28,6 +31,7 @@ REM ===========================================================================
 
 set "DRY_RUN=0"
 set "SKIP_MSI=0"
+set "PRUNE_OLD=0"
 set "REL_DATE="
 
 REM Resolve the repo root BEFORE shift mutates %0 (shift moves the next
@@ -40,6 +44,7 @@ pushd "%ROOT%" || goto :fail_early
 if "%~1"=="" goto :args_done
 if /I "%~1"=="--dry-run" (set "DRY_RUN=1" & shift & goto :parse_args)
 if /I "%~1"=="--skip-msi" (set "SKIP_MSI=1" & shift & goto :parse_args)
+if /I "%~1"=="--prune-old" (set "PRUNE_OLD=1" & shift & goto :parse_args)
 if /I "%~1"=="--date" (
     if "%~2"=="" (echo ERROR: --date requires a YYYY.MM.DD value & goto :fail_early)
     set "REL_DATE=%~2"
@@ -65,7 +70,7 @@ REM to 1.0.<build> where build = (year-2000)*372 + month*31 + day (<= 65535
 REM until the year 2176), monotonic in the release date.
 for /f "usebackq delims=" %%N in (`powershell -NoProfile -Command "$p='%REL_DATE%'.Split('.'); [string]((([int]$p[0]-2000)*372)+([int]$p[1]*31)+[int]$p[2])"`) do set "MSI_BUILD=%%N"
 
-echo === AnimePahe Downloader release %REL_DATE% (dry-run=%DRY_RUN%, skip-msi=%SKIP_MSI%) ===
+echo === AnimePahe Downloader release %REL_DATE% (dry-run=%DRY_RUN%, skip-msi=%SKIP_MSI%, prune-old=%PRUNE_OLD%) ===
 echo Root: %CD%
 
 REM --- preflight -------------------------------------------------------------
@@ -75,8 +80,10 @@ if "%DRY_RUN%"=="0" (
     where gh >nul 2>&1 || (echo ERROR: gh CLI not on PATH - needed to publish the release & goto :fail)
     gh auth status >nul 2>&1 || (echo ERROR: gh is not authenticated - run: gh auth login & goto :fail)
     git status --porcelain | findstr . >nul && (echo ERROR: working tree is dirty - commit or stash first & goto :fail)
-    git rev-parse -q --verify "refs/tags/%TAG%" >nul 2>&1 && (echo ERROR: tag %TAG% already exists locally & goto :fail)
-    git ls-remote --tags origin "refs/tags/%TAG%" | findstr . >nul && (echo ERROR: tag %TAG% already exists on origin & goto :fail)
+    if "%PRUNE_OLD%"=="0" (
+        git rev-parse -q --verify "refs/tags/%TAG%" >nul 2>&1 && (echo ERROR: tag %TAG% already exists locally & goto :fail)
+        git ls-remote --tags origin "refs/tags/%TAG%" | findstr . >nul && (echo ERROR: tag %TAG% already exists on origin & goto :fail)
+    )
 )
 
 REM --- dependencies ------------------------------------------------------------
@@ -142,6 +149,9 @@ REM --- tag + publish ----------------------------------------------------------
 if "%DRY_RUN%"=="1" (
     echo.
     echo === DRY RUN: nothing tagged or uploaded. Would run: ===
+    if "%PRUNE_OLD%"=="1" (
+        echo   [prune-old] delete all existing GitHub releases ^& cleanup tags
+    )
     echo   git tag %TAG%
     echo   git push origin %TAG%
     if "%SKIP_MSI%"=="0" (
@@ -166,6 +176,20 @@ if defined PREV_TAG (
     git log --pretty=format:"- %%s (%%h)" -20 >> "%NOTES%" || goto :fail
 )
 echo. >> "%NOTES%"
+
+if "%PRUNE_OLD%"=="1" (
+    echo --- Pruning existing GitHub releases and tags ^(--prune-old^) ---
+    for /f "usebackq delims=" %%R in (`gh release list --limit 1000 --json tagName -q ".[].tagName"`) do (
+        echo   Deleting release %%R...
+        gh release delete "%%R" --yes --cleanup-tag || goto :fail
+    )
+    git rev-parse -q --verify "refs/tags/%TAG%" >nul 2>&1 && (
+        git tag -d "%TAG%" >nul || goto :fail
+    )
+    git ls-remote --tags origin "refs/tags/%TAG%" | findstr . >nul && (
+        git push origin ":refs/tags/%TAG%" || goto :fail
+    )
+)
 
 echo --- Tagging %TAG% and publishing the GitHub release ---
 git tag %TAG% || goto :fail
