@@ -178,7 +178,7 @@ where candle.exe >nul 2>&1 && set "WIX_DIR=."
 if not defined WIX_DIR if exist ".release-tools\wix3\candle.exe" set "WIX_DIR=.release-tools\wix3"
 if not defined WIX_DIR (
     echo --- Fetching WiX Toolset v3.14.1 binaries into .release-tools\wix3 ---
-    powershell -NoProfile -Command "New-Item -ItemType Directory -Force '.release-tools\wix3' ^| Out-Null; Invoke-WebRequest -Uri 'https://github.com/wixtoolset/wix3/releases/download/wix3141rtm/wix314-binaries.zip' -OutFile '.release-tools\wix3.zip'; Expand-Archive '.release-tools\wix3.zip' -DestinationPath '.release-tools\wix3' -Force" || exit /b 1
+    powershell -NoProfile -Command "New-Item -ItemType Directory -Force '.release-tools\wix3' | Out-Null; Invoke-WebRequest -Uri 'https://github.com/wixtoolset/wix3/releases/download/wix3141rtm/wix314-binaries.zip' -OutFile '.release-tools\wix3.zip'; Expand-Archive '.release-tools\wix3.zip' -DestinationPath '.release-tools\wix3' -Force" || exit /b 1
     set "WIX_DIR=.release-tools\wix3"
 )
 echo --- Harvesting staged files with heat ---
