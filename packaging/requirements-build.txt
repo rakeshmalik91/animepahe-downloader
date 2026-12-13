@@ -1,0 +1,5 @@
+# Build-time-only dependencies for scripts/release.bat. Runtime dependencies
+# stay in ../requirements.txt; this file only adds the freezer. WiX is not
+# pip-installable as a tool - release.bat fetches it separately (see
+# scripts/release.bat).
+PyInstaller>=6.0

@@ -6,3 +6,4 @@ Levenshtein>=0.20.9
 undetected-chromedriver>=3.5.0
 selenium>=4.9.0
 curl-cffi>=0.5.5
+psutil>=5.9.0

@@ -157,3 +157,6 @@ tracking.db
 tests/test_tracking.db
 
 .kilo
+
+# Release script tool downloads (scripts/release.bat)
+.release-tools/
