@@ -38,9 +38,16 @@ pushd "%ROOT%" || goto :fail_early
 
 :parse_args
 if "%~1"=="" goto :args_done
-if /I "%~1"=="--dry-run" (set "DRY_RUN=1") else if /I "%~1"=="--skip-msi" (set "SKIP_MSI=1") else if /I "%~1"=="--date" (shift & set "REL_DATE=%~1") else (echo Unknown argument: %~1 & goto :fail_early)
-shift
-goto :parse_args
+if /I "%~1"=="--dry-run" (set "DRY_RUN=1" & shift & goto :parse_args)
+if /I "%~1"=="--skip-msi" (set "SKIP_MSI=1" & shift & goto :parse_args)
+if /I "%~1"=="--date" (
+    if "%~2"=="" (echo ERROR: --date requires a YYYY.MM.DD value & goto :fail_early)
+    set "REL_DATE=%~2"
+    shift
+    shift
+    goto :parse_args
+)
+echo Unknown argument: %~1 & goto :fail_early
 :args_done
 
 set "PRODUCT=animepahe-downloader"
