@@ -341,14 +341,15 @@ jobs:
           cp -r dist/build-ap-cli/animepahe-downloader/. "$stageTop/"
           cp -r dist/build-ap-gui/animepahe-downloader-gui.app "$stageTop/"
           cp LICENSE "$stageTop/LICENSE.txt"
-          # PyInstaller ad-hoc signs the .app bundle at build time. Do NOT
-          # re-sign with --deep here: that corrupts the sealed resources
-          # (dist-info dirs under Contents/Frameworks) and codesign then
-          # rejects the bundle. Just strip quarantine attrs and verify
-          # PyInstaller's own signature. (Not notarized: first launch
-          # still needs right-click -> Open.)
+          # PyInstaller's build-time bundle signature fails
+          # `codesign --verify` on its own dist-info-laden bundles, and
+          # re-signing --deep corrupts the sealed resources further. For
+          # this ad-hoc (non-notarized) distribution the usable state is
+          # unsigned + quarantine-stripped: macOS then shows the standard
+          # right-click -> Open prompt instead of "app is damaged".
+          codesign --remove-signature "$stageTop/animepahe-downloader-gui.app" || true
           xattr -cr "$stageTop/animepahe-downloader-gui.app" || true
-          codesign --verify "$stageTop/animepahe-downloader-gui.app"
+          echo "::warning::macOS bundle is unsigned (ad-hoc distribution); first launch needs right-click -> Open (or: xattr -cr <app>)"
           tar -czf "dist/${base}.tar.gz" -C "$stageTop" .
           ln -s /Applications "$stageTop/Applications"
           hdiutil create -volname "AnimePahe Downloader" -srcfolder "$stageTop" -ov -format UDZO "dist/${base}.dmg"
