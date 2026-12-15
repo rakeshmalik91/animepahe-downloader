@@ -241,7 +241,7 @@ class TestMain(unittest.TestCase):
 
         self.mock_process_folder.assert_called_once_with(
             ANY,
-            os.path.normpath(os.path.join(config.BASE_DOWNLOAD_DIR, "Frieren")),
+            os.path.abspath(os.path.join(config.BASE_DOWNLOAD_DIR, "Frieren")),
             "anime_123", "Frieren",
             ANY, ANY, episodes_filter=ANY, parallel=ANY
         )

@@ -1,5 +1,6 @@
 import re
 import os
+import posixpath
 import sys
 import time
 import socket
@@ -319,7 +320,13 @@ def normalize_path(path):
     n = path.replace('：', ' ').replace(':', ' ').lower()
     # Collapse multiple spaces and handle path separators
     n = re.sub(r'\s+', ' ', n).strip()
-    return os.path.normpath(n)
+    # Separator-agnostic: a tracking DB written on Windows must still
+    # fuzzy-match when read on POSIX (and vice versa), so fold
+    # backslashes to slashes and normalize with posixpath on every OS
+    # instead of os.path.normpath (which treats '\' as a literal
+    # character on POSIX and never matches the '/' form).
+    n = n.replace('\\', '/')
+    return posixpath.normpath(n)
 
 def get_latest_episode_local(folder):
     if not os.path.exists(folder): return -1

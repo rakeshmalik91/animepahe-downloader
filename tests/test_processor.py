@@ -122,7 +122,7 @@ class TestProcessor(unittest.TestCase):
 
         success, anime_id, anime_title = process_one_folder(
             mock_client,
-            r"D:\Downloads\ANIME\Frieren",
+            os.path.join(r"D:\Downloads\ANIME", "Frieren"),
             anime_id=None,
             anime_title=None
         )

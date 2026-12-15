@@ -1,7 +1,9 @@
 import unittest
 from unittest.mock import patch, MagicMock, mock_open
 import os
+import subprocess
 import sys
+import tempfile
 import httpx
 
 # Add project root to sys.path
@@ -20,6 +22,17 @@ from modules.utils import (
     ensure_working_jikan_mirror,
     cleanup_empty_folders,
 )
+
+# Platform-native stand-in for config.BASE_DOWNLOAD_DIR (D:\Downloads\ANIME
+# on the author's Windows machine). The year-tag logic is path arithmetic
+# (basename/dirname/join/abspath), which only behaves when the base is a
+# real absolute path for the OS running the test - a Windows literal is a
+# single relative component on POSIX and mangles every derivation.
+ANIME_BASE = os.path.join(tempfile.gettempdir(), "animepahe-test-anime")
+
+
+def _anime_path(*parts):
+    return os.path.join(ANIME_BASE, *parts)
 
 class TestUtils(unittest.TestCase):
     
@@ -99,6 +112,7 @@ class TestUtils(unittest.TestCase):
         self.assertIsNone(send_windows_notification("title", "msg"))
 
     @patch("os.name", "nt")
+    @patch.object(subprocess, "CREATE_NO_WINDOW", new=0x08000000, create=True)
     @patch("subprocess.Popen")
     def test_send_windows_notification_windows(self, mock_popen):
         config.ENABLE_NOTIFICATIONS = True
@@ -369,11 +383,11 @@ class TestUtils(unittest.TestCase):
     @patch("modules.db.rename_tracked_folder")
     def test_ensure_folder_year_anime_folder(self, mock_db_rename, mock_rename, mock_exists):
         from modules.utils import ensure_folder_year
-        mock_exists.side_effect = lambda path: path != r"D:\Downloads\ANIME\Some Anime (2020)"
-        res = ensure_folder_year(r"D:\Downloads\ANIME\Some Anime", anime_title="Some Anime", meta={"year": 2020, "status": "Finished Airing"})
-        self.assertEqual(res, r"D:\Downloads\ANIME\Some Anime (2020)")
-        mock_rename.assert_called_once_with(r"D:\Downloads\ANIME\Some Anime", r"D:\Downloads\ANIME\Some Anime (2020)")
-        mock_db_rename.assert_called_once_with(r"D:\Downloads\ANIME\Some Anime", r"D:\Downloads\ANIME\Some Anime (2020)")
+        mock_exists.side_effect = lambda path: path != _anime_path("Some Anime (2020)")
+        res = ensure_folder_year(_anime_path("Some Anime"), anime_title="Some Anime", meta={"year": 2020, "status": "Finished Airing"})
+        self.assertEqual(res, _anime_path("Some Anime (2020)"))
+        mock_rename.assert_called_once_with(_anime_path("Some Anime"), _anime_path("Some Anime (2020)"))
+        mock_db_rename.assert_called_once_with(_anime_path("Some Anime"), _anime_path("Some Anime (2020)"))
 
     @patch("os.path.exists", return_value=True)
     @patch("os.rename")
@@ -390,10 +404,10 @@ class TestUtils(unittest.TestCase):
 
     def test_get_anime_parent_folder(self):
         from modules.utils import get_anime_parent_folder
-        config.BASE_DOWNLOAD_DIR = r"D:\Downloads\ANIME"
-        self.assertEqual(get_anime_parent_folder(r"D:\Downloads\ANIME\One Piece"), r"D:\Downloads\ANIME\One Piece")
-        self.assertEqual(get_anime_parent_folder(r"D:\Downloads\ANIME\Mushoku Tensei\Season 3"), r"D:\Downloads\ANIME\Mushoku Tensei")
-        self.assertEqual(get_anime_parent_folder(r"D:\Downloads\ANIME\Mushoku Tensei\Season 3\Extra"), r"D:\Downloads\ANIME\Mushoku Tensei")
+        config.BASE_DOWNLOAD_DIR = ANIME_BASE
+        self.assertEqual(get_anime_parent_folder(_anime_path("One Piece")), _anime_path("One Piece"))
+        self.assertEqual(get_anime_parent_folder(_anime_path("Mushoku Tensei", "Season 3")), _anime_path("Mushoku Tensei"))
+        self.assertEqual(get_anime_parent_folder(_anime_path("Mushoku Tensei", "Season 3", "Extra")), _anime_path("Mushoku Tensei"))
 
     @patch("os.path.exists", return_value=True)
     @patch("os.rename")
@@ -410,20 +424,20 @@ class TestUtils(unittest.TestCase):
     @patch("modules.db.rename_tracked_folder")
     def test_ensure_folder_year_nested_season_folder(self, mock_db_rename, mock_rename, mock_exists):
         from modules.utils import ensure_folder_year
-        config.BASE_DOWNLOAD_DIR = r"D:\Downloads\ANIME"
+        config.BASE_DOWNLOAD_DIR = ANIME_BASE
         # When called on a season subfolder, ensure the PARENT anime folder gets the year tag!
-        mock_exists.side_effect = lambda path: path != r"D:\Downloads\ANIME\Mushoku Tensei (2021-)"
-        res = ensure_folder_year(r"D:\Downloads\ANIME\Mushoku Tensei\Season 3", anime_title="Mushoku Tensei", meta={"year": 2021, "status": "Currently Airing"})
-        self.assertEqual(res, r"D:\Downloads\ANIME\Mushoku Tensei (2021-)\Season 3")
-        mock_rename.assert_called_once_with(r"D:\Downloads\ANIME\Mushoku Tensei", r"D:\Downloads\ANIME\Mushoku Tensei (2021-)")
-        mock_db_rename.assert_called_once_with(r"D:\Downloads\ANIME\Mushoku Tensei", r"D:\Downloads\ANIME\Mushoku Tensei (2021-)")
+        mock_exists.side_effect = lambda path: path != _anime_path("Mushoku Tensei (2021-)")
+        res = ensure_folder_year(_anime_path("Mushoku Tensei", "Season 3"), anime_title="Mushoku Tensei", meta={"year": 2021, "status": "Currently Airing"})
+        self.assertEqual(res, _anime_path("Mushoku Tensei (2021-)", "Season 3"))
+        mock_rename.assert_called_once_with(_anime_path("Mushoku Tensei"), _anime_path("Mushoku Tensei (2021-)"))
+        mock_db_rename.assert_called_once_with(_anime_path("Mushoku Tensei"), _anime_path("Mushoku Tensei (2021-)"))
 
     @patch("os.path.exists")
     @patch("os.rename")
     @patch("modules.db.rename_tracked_folder")
     def test_ensure_folder_year_uses_min_start_year(self, mock_db_rename, mock_rename, mock_exists):
         from modules.utils import ensure_folder_year
-        config.BASE_DOWNLOAD_DIR = r"D:\Downloads\ANIME"
+        config.BASE_DOWNLOAD_DIR = ANIME_BASE
         # Mock search_anime returning multiple seasons: S1 (2022), S2 (2023), S3 (2026, Currently Airing)
         mock_client = MagicMock()
         mock_results = [
@@ -432,15 +446,15 @@ class TestUtils(unittest.TestCase):
             ("aid3", "Bleach S3", "Bleach Thousand-Year Blood War - The Calamity", {"year": 2026, "status": "Currently Airing"}),
         ]
         with patch("modules.scraper.search_anime", return_value=(mock_results, True)):
-            mock_exists.side_effect = lambda path: path != r"D:\Downloads\ANIME\Bleach Thousand-Year Blood War (2022-)"
+            mock_exists.side_effect = lambda path: path != _anime_path("Bleach Thousand-Year Blood War (2022-)")
             res = ensure_folder_year(
-                r"D:\Downloads\ANIME\Bleach Thousand-Year Blood War\Season 3 - The Calamity",
+                _anime_path("Bleach Thousand-Year Blood War", "Season 3 - The Calamity"),
                 anime_title="Bleach Thousand-Year Blood War - The Calamity",
                 client=mock_client
             )
-            self.assertEqual(res, r"D:\Downloads\ANIME\Bleach Thousand-Year Blood War (2022-)\Season 3 - The Calamity")
-            mock_rename.assert_called_once_with(r"D:\Downloads\ANIME\Bleach Thousand-Year Blood War", r"D:\Downloads\ANIME\Bleach Thousand-Year Blood War (2022-)")
-            mock_db_rename.assert_called_once_with(r"D:\Downloads\ANIME\Bleach Thousand-Year Blood War", r"D:\Downloads\ANIME\Bleach Thousand-Year Blood War (2022-)")
+            self.assertEqual(res, _anime_path("Bleach Thousand-Year Blood War (2022-)", "Season 3 - The Calamity"))
+            mock_rename.assert_called_once_with(_anime_path("Bleach Thousand-Year Blood War"), _anime_path("Bleach Thousand-Year Blood War (2022-)"))
+            mock_db_rename.assert_called_once_with(_anime_path("Bleach Thousand-Year Blood War"), _anime_path("Bleach Thousand-Year Blood War (2022-)"))
 
     def test_cleanup_empty_folders_removes_nested_empty_directories(self):
         import tempfile
@@ -496,21 +510,21 @@ class TestUtils(unittest.TestCase):
     def test_ensure_folder_year_overgeared_single_season(self, mock_db_rename, mock_rename, mock_exists):
         """Single season folder for Overgeared should get (2026), filtering out Animegataris (2017)."""
         from modules.utils import ensure_folder_year
-        config.BASE_DOWNLOAD_DIR = r"D:\Downloads\ANIME"
+        config.BASE_DOWNLOAD_DIR = ANIME_BASE
         mock_client = MagicMock()
         mock_results = [
             ("aid1", "Overgeared", "Overgeared", {"year": 2026, "status": "Currently Airing"}),
             ("aid2", "Animegataris", "Animegataris", {"year": 2017, "status": "Finished Airing"}),
         ]
         with patch("modules.scraper.search_anime", return_value=(mock_results, True)):
-            mock_exists.side_effect = lambda path: path != r"D:\Downloads\ANIME\Overgeared (2026)"
+            mock_exists.side_effect = lambda path: path != _anime_path("Overgeared (2026)")
             res = ensure_folder_year(
-                r"D:\Downloads\ANIME\Overgeared",
+                _anime_path("Overgeared"),
                 anime_title="Overgeared",
                 client=mock_client
             )
-            self.assertEqual(res, r"D:\Downloads\ANIME\Overgeared (2026)")
-            mock_rename.assert_called_once_with(r"D:\Downloads\ANIME\Overgeared", r"D:\Downloads\ANIME\Overgeared (2026)")
+            self.assertEqual(res, _anime_path("Overgeared (2026)"))
+            mock_rename.assert_called_once_with(_anime_path("Overgeared"), _anime_path("Overgeared (2026)"))
 
     @patch("os.path.exists")
     @patch("os.rename")
@@ -518,21 +532,21 @@ class TestUtils(unittest.TestCase):
     def test_ensure_folder_year_multi_season_finished(self, mock_db_rename, mock_rename, mock_exists):
         """Multi-season folder with finished seasons gets (oldest-latest)."""
         from modules.utils import ensure_folder_year
-        config.BASE_DOWNLOAD_DIR = r"D:\Downloads\ANIME"
+        config.BASE_DOWNLOAD_DIR = ANIME_BASE
         mock_client = MagicMock()
         mock_results = [
             ("aid1", "Series S1", "Series Season 1", {"year": 2017, "status": "Finished Airing"}),
             ("aid2", "Series S2", "Series Season 2", {"year": 2020, "status": "Finished Airing"}),
         ]
         with patch("modules.scraper.search_anime", return_value=(mock_results, True)):
-            mock_exists.side_effect = lambda path: path != r"D:\Downloads\ANIME\Series (2017-2020)"
+            mock_exists.side_effect = lambda path: path != _anime_path("Series (2017-2020)")
             res = ensure_folder_year(
-                r"D:\Downloads\ANIME\Series\Season 2",
+                _anime_path("Series", "Season 2"),
                 anime_title="Series Season 2",
                 client=mock_client
             )
-            self.assertEqual(res, r"D:\Downloads\ANIME\Series (2017-2020)\Season 2")
-            mock_rename.assert_called_once_with(r"D:\Downloads\ANIME\Series", r"D:\Downloads\ANIME\Series (2017-2020)")
+            self.assertEqual(res, _anime_path("Series (2017-2020)", "Season 2"))
+            mock_rename.assert_called_once_with(_anime_path("Series"), _anime_path("Series (2017-2020)"))
 
     @patch("os.path.exists")
     @patch("os.rename")
@@ -540,7 +554,7 @@ class TestUtils(unittest.TestCase):
     def test_ensure_folder_year_jikan_fallback(self, mock_db_rename, mock_rename, mock_exists):
         """If AnimePahe has no year, fall back to Jikan API."""
         from modules.utils import ensure_folder_year
-        config.BASE_DOWNLOAD_DIR = r"D:\Downloads\ANIME"
+        config.BASE_DOWNLOAD_DIR = ANIME_BASE
         mock_client = MagicMock()
         mock_results = [("aid1", "Obscure Anime", "Obscure Anime", {"year": None})]
         jikan_mock_resp = MagicMock()
@@ -549,13 +563,13 @@ class TestUtils(unittest.TestCase):
         mock_client.get.return_value = jikan_mock_resp
 
         with patch("modules.scraper.search_anime", return_value=(mock_results, True)):
-            mock_exists.side_effect = lambda path: path != r"D:\Downloads\ANIME\Obscure Anime (2023)"
+            mock_exists.side_effect = lambda path: path != _anime_path("Obscure Anime (2023)")
             res = ensure_folder_year(
-                r"D:\Downloads\ANIME\Obscure Anime",
+                _anime_path("Obscure Anime"),
                 anime_title="Obscure Anime",
                 client=mock_client
             )
-            self.assertEqual(res, r"D:\Downloads\ANIME\Obscure Anime (2023)")
+            self.assertEqual(res, _anime_path("Obscure Anime (2023)"))
 
     @patch("os.path.exists")
     @patch("os.rename")
@@ -563,7 +577,7 @@ class TestUtils(unittest.TestCase):
     def test_ensure_folder_year_title_fallback(self, mock_db_rename, mock_rename, mock_exists):
         """If AnimePahe and Jikan have no year, extract year from AnimePahe title."""
         from modules.utils import ensure_folder_year
-        config.BASE_DOWNLOAD_DIR = r"D:\Downloads\ANIME"
+        config.BASE_DOWNLOAD_DIR = ANIME_BASE
         mock_client = MagicMock()
         mock_results = [("aid1", "Ranma 1/2", "Ranma ½ (2024)", {"year": None})]
         jikan_mock_resp = MagicMock()
@@ -571,13 +585,13 @@ class TestUtils(unittest.TestCase):
         mock_client.get.return_value = jikan_mock_resp
 
         with patch("modules.scraper.search_anime", return_value=(mock_results, True)):
-            mock_exists.side_effect = lambda path: path != r"D:\Downloads\ANIME\Ranma ½ (2024)"
+            mock_exists.side_effect = lambda path: path != _anime_path("Ranma ½ (2024)")
             res = ensure_folder_year(
-                r"D:\Downloads\ANIME\Ranma ½",
+                _anime_path("Ranma ½"),
                 anime_title="Ranma ½ (2024)",
                 client=mock_client
             )
-            self.assertEqual(res, r"D:\Downloads\ANIME\Ranma ½ (2024)")
+            self.assertEqual(res, _anime_path("Ranma ½ (2024)"))
 
     @patch("os.path.exists", return_value=True)
     @patch("os.rename")
@@ -599,15 +613,15 @@ class TestUtils(unittest.TestCase):
     def test_ensure_folder_year_existing_updated_with_flag(self, mock_db_rename, mock_rename, mock_exists):
         """Existing year tag is updated when update_years=True."""
         from modules.utils import ensure_folder_year
-        mock_exists.side_effect = lambda path: path != r"D:\Downloads\ANIME\Overgeared (2026)"
+        mock_exists.side_effect = lambda path: path != _anime_path("Overgeared (2026)")
         res = ensure_folder_year(
-            r"D:\Downloads\ANIME\Overgeared (2017-)",
+            _anime_path("Overgeared (2017-)"),
             anime_title="Overgeared",
             meta={"year": 2026},
             update_years=True
         )
-        self.assertEqual(res, r"D:\Downloads\ANIME\Overgeared (2026)")
-        mock_rename.assert_called_once_with(r"D:\Downloads\ANIME\Overgeared (2017-)", r"D:\Downloads\ANIME\Overgeared (2026)")
+        self.assertEqual(res, _anime_path("Overgeared (2026)"))
+        mock_rename.assert_called_once_with(_anime_path("Overgeared (2017-)"), _anime_path("Overgeared (2026)"))
 
     @patch("os.path.exists")
     @patch("os.rename")
@@ -615,15 +629,15 @@ class TestUtils(unittest.TestCase):
     def test_ensure_folder_year_manual_year_override(self, mock_db_rename, mock_rename, mock_exists):
         """manual_year overrides everything, including existing year."""
         from modules.utils import ensure_folder_year
-        mock_exists.side_effect = lambda path: path != r"D:\Downloads\ANIME\Overgeared (2025)"
+        mock_exists.side_effect = lambda path: path != _anime_path("Overgeared (2025)")
         res = ensure_folder_year(
-            r"D:\Downloads\ANIME\Overgeared (2017-)",
+            _anime_path("Overgeared (2017-)"),
             anime_title="Overgeared",
             meta={"year": 2026},
             manual_year="2025"
         )
-        self.assertEqual(res, r"D:\Downloads\ANIME\Overgeared (2025)")
-        mock_rename.assert_called_once_with(r"D:\Downloads\ANIME\Overgeared (2017-)", r"D:\Downloads\ANIME\Overgeared (2025)")
+        self.assertEqual(res, _anime_path("Overgeared (2025)"))
+        mock_rename.assert_called_once_with(_anime_path("Overgeared (2017-)"), _anime_path("Overgeared (2025)"))
 
     def test_cleanup_empty_folders_invalid_base_dir(self):
         self.assertEqual(cleanup_empty_folders(None), 0)
