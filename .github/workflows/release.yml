@@ -1,0 +1,431 @@
+name: Release
+
+# Builds AnimePahe Downloader for Windows, Linux, and macOS and publishes
+# the assets to a GitHub Release, following rawsuite-pick's release
+# workflow. Manual trigger only: run it from the Actions tab (or
+# `gh workflow run release.yml`). It always builds the latest commit on
+# main and never runs automatically on pushes or tags. Once verify and
+# all builds pass, publish moves/creates the tag at that commit and
+# replaces any existing release for that tag.
+#
+# Asset naming (Windows keeps the release.bat names for compatibility):
+#   animepahe-downloader-<ver>.zip | .msi            (windows-latest)
+#   animepahe-downloader-<ver>-linux-x64.tar.gz | .deb
+#   animepahe-downloader-<ver>-macos-arm64.tar.gz | .dmg
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Tag/version, e.g. 2026.12.15. Leave blank for today's date (UTC). A leading v is stripped."
+        required: false
+        type: string
+      prerelease:
+        description: "Mark the release as a prerelease"
+        required: false
+        type: boolean
+        default: false
+      draft:
+        description: "Save the release as a draft"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  resolve:
+    name: Resolve version and create tag
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.resolve.outputs.tag }}
+      version: ${{ steps.resolve.outputs.version }}
+      prerelease: ${{ steps.resolve.outputs.prerelease }}
+      draft: ${{ steps.resolve.outputs.draft }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Resolve tag and version
+        id: resolve
+        env:
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+          INPUT_DRAFT: ${{ inputs.draft }}
+        run: |
+          set -euo pipefail
+          input="$(printf '%s' "${INPUT_VERSION:-}" | tr -d '[:space:]')"
+          # Manual dispatch only, always from the latest commit on main.
+          if [ "$REF_NAME" != "main" ]; then
+            echo "::error::Releases must be dispatched from main, not '$REF_NAME'."
+            exit 1
+          fi
+          if [ -n "$input" ]; then
+            tag="$input"
+          else
+            tag="$(date -u +%Y.%m.%d)"
+          fi
+          # Canonical tag is the bare date (YYYY.MM.DD), matching
+          # scripts/release.bat's tags; a leading v is stripped.
+          version="${tag#v}"
+          tag="$version"
+          if ! printf '%s' "$version" | grep -Eq '^[0-9]+(\.[0-9]+){1,3}$'; then
+            echo "::error::Version '$version' must be numeric dotted (YYYY.MM.DD or X.Y.Z)."
+            exit 1
+          fi
+          prerelease="${INPUT_PRERELEASE:-false}"
+          draft="${INPUT_DRAFT:-false}"
+          [ -n "$prerelease" ] || prerelease="false"
+          [ -n "$draft" ] || draft="false"
+          {
+            echo "tag=$tag"
+            echo "version=$version"
+            echo "prerelease=$prerelease"
+            echo "draft=$draft"
+          } >> "$GITHUB_OUTPUT"
+          echo "Release tag=$tag version=$version prerelease=$prerelease draft=$draft"
+
+      - name: Check existing release tag
+        env:
+          TAG: ${{ steps.resolve.outputs.tag }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if git fetch --no-tags origin "refs/tags/${TAG}" 2>/dev/null; then
+            existing="$(git rev-parse 'FETCH_HEAD^{commit}')"
+            if [ "$existing" = "$COMMIT_SHA" ]; then
+              echo "Tag '$TAG' already exists at $COMMIT_SHA; will reuse it."
+            else
+              echo "Tag '$TAG' exists at $existing; publish will move it to $COMMIT_SHA and replace the release."
+            fi
+          else
+            echo "Tag '$TAG' is new and will be created at $COMMIT_SHA."
+          fi
+
+  verify:
+    name: Verify (tests)
+    needs: resolve
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install xvfb (Tk GUI tests)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pytest
+
+      - name: Run tests
+        run: xvfb-run -a python -m pytest -q
+
+  build:
+    name: Build (${{ matrix.label }})
+    needs: [resolve, verify]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: win64
+            os: windows-latest
+          - label: linux-x64
+            os: ubuntu-latest
+          - label: macos-arm64
+            os: macos-latest
+    env:
+      VERSION: ${{ needs.resolve.outputs.version }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install -r packaging/requirements-build.txt
+
+      # The two executables live side by side in the staged folder, so each
+      # gets its own --contents-directory (see scripts/release.bat). The
+      # --exclude-module list is load-bearing: tqdm's optional notebook
+      # support statically imports IPython/ipykernel, which drags in
+      # PySide6/torch/tensorflow from the build environment if present.
+      - name: Build executables (PyInstaller)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python packaging/make_version_info.py --product animepahe-downloader --date "$VERSION" --out build/ver-cli.txt
+          python packaging/make_version_info.py --product animepahe-downloader-gui --date "$VERSION" --out build/ver-gui.txt
+          DATA_SEP=":"
+          CLI_ICON=()
+          GUI_ICON=()
+          CLI_VER=()
+          GUI_VER=()
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            DATA_SEP=";"
+            CLI_ICON=(--icon media/app_icon.ico)
+            GUI_ICON=(--icon media/app_icon.ico)
+            CLI_VER=(--version-file build/ver-cli.txt)
+            GUI_VER=(--version-file build/ver-gui.txt)
+          fi
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            # Best-effort .icns for the GUI bundle from media/app_icon.png.
+            iconset="$(mktemp -d)/animepahe.iconset"
+            mkdir -p "$iconset"
+            for spec in "16 16 icon_16x16" "32 32 icon_16x16@2x" "32 32 icon_32x32" "64 64 icon_32x32@2x" "128 128 icon_128x128" "256 256 icon_128x128@2x" "256 256 icon_256x256" "512 512 icon_256x256@2x" "512 512 icon_512x512"; do
+              set -- $spec
+              sips -z "$1" "$2" media/app_icon.png --out "$iconset/$3.png" >/dev/null 2>&1 || true
+            done
+            if iconutil -c icns "$iconset" -o build/app.icns 2>/dev/null; then
+              GUI_ICON=(--icon build/app.icns)
+            else
+              echo "::warning::icns generation failed; GUI bundle ships without an icon"
+            fi
+          fi
+          EXCLUDES=(--exclude-module IPython --exclude-module ipykernel --exclude-module tqdm.notebook --exclude-module torch --exclude-module tensorflow --exclude-module keras --exclude-module transformers --exclude-module cv2 --exclude-module scipy --exclude-module sklearn --exclude-module pandas --exclude-module matplotlib --exclude-module PySide6 --exclude-module PyQt6 --exclude-module PyQt5)
+          echo "--- Building animepahe-downloader.exe (CLI) ---"
+          python -m PyInstaller --noconfirm --clean --onedir --console \
+              --name animepahe-downloader --contents-directory _internal-cli \
+              "${CLI_ICON[@]}" "${CLI_VER[@]}" --paths . \
+              --hidden-import modules.my_idm --hidden-import modules.browser_embed --hidden-import modules.db \
+              "${EXCLUDES[@]}" \
+              --workpath build/pyi-cli --distpath dist/build-ap-cli animepahe_download.py
+          echo "--- Building animepahe-downloader-gui (GUI) ---"
+          python -m PyInstaller --noconfirm --clean --onedir --windowed \
+              --name animepahe-downloader-gui --contents-directory _internal-gui \
+              "${GUI_ICON[@]}" "${GUI_VER[@]}" --paths . \
+              --hidden-import modules.my_idm --hidden-import modules.browser_embed --hidden-import modules.db \
+              "${EXCLUDES[@]}" \
+              --add-data "media/app_icon.ico${DATA_SEP}media" --add-data "media/app_icon.png${DATA_SEP}media" \
+              --workpath build/pyi-gui --distpath dist/build-ap-gui run.pyw
+
+      # --- Windows: portable zip (same layout and names as release.bat) ---
+      - name: Package Windows zip
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $repo = $env:GITHUB_WORKSPACE
+          $stageTop = Join-Path $repo ("dist/stage/animepahe-downloader-{0}" -f $env:VERSION)
+          New-Item -ItemType Directory -Force -Path $stageTop | Out-Null
+          Copy-Item -Recurse -Force (Join-Path $repo 'dist/build-ap-cli/animepahe-downloader/*') $stageTop
+          Copy-Item -Recurse -Force (Join-Path $repo 'dist/build-ap-gui/animepahe-downloader-gui/*') $stageTop
+          Copy-Item (Join-Path $repo 'LICENSE') (Join-Path $stageTop 'LICENSE.txt')
+          $zip = Join-Path $repo ("dist/animepahe-downloader-{0}.zip" -f $env:VERSION)
+          Compress-Archive -Path $stageTop -CompressionLevel Optimal -DestinationPath $zip -Force
+          Write-Host ('Packaged: ' + $zip)
+
+      # --- Windows: MSI installer via WiX (same flow as release.bat) ---
+      - name: Build MSI installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $repo = $env:GITHUB_WORKSPACE
+          $ver = $env:VERSION
+          $stageTop = Join-Path $repo ("dist/stage/animepahe-downloader-{0}" -f $ver)
+          $buildDir = Join-Path $repo 'build/release'
+          New-Item -ItemType Directory -Force -Path $buildDir | Out-Null
+          $wixDir = Join-Path $env:RUNNER_TEMP 'wix314'
+          if (-not (Test-Path (Join-Path $wixDir 'light.exe'))) {
+              $wixZip = Join-Path $env:RUNNER_TEMP 'wix314-binaries.zip'
+              Invoke-WebRequest -Uri 'https://github.com/wixtoolset/wix3/releases/download/wix3141rtm/wix314-binaries.zip' -OutFile $wixZip
+              $actualHash = (Get-FileHash $wixZip -Algorithm SHA256).Hash.ToLower()
+              $expectedHash = '6ac824e1642d6f7277d0ed7ea09411a508f6116ba6fae0aa5f2c7daa2ff43d31'
+              if ($actualHash -ne $expectedHash) { throw "WiX SHA-256 mismatch: got $actualHash, expected $expectedHash" }
+              Expand-Archive -LiteralPath $wixZip -DestinationPath $wixDir -Force
+          }
+          $p = $ver -split '\.'
+          $buildNo = ([int]$p[0] - 2000) * 372 + [int]$p[1] * 31 + [int]$p[2]
+          $msiVer = "1.0.$buildNo"
+          $filesWxs = Join-Path $buildDir 'files.wxs'
+          & (Join-Path $wixDir 'heat.exe') dir $stageTop -cg Files -dr INSTALLDIR -out $filesWxs -srd -gg -scom -sreg -var var.StageDir
+          if ($LASTEXITCODE -ne 0) { throw 'heat failed' }
+          & (Join-Path $wixDir 'candle.exe') -nologo ("-dProductVersion=" + $msiVer) -out (Join-Path $buildDir 'product.wixobj') (Join-Path $repo 'packaging/product.wxs')
+          if ($LASTEXITCODE -ne 0) { throw 'candle failed' }
+          & (Join-Path $wixDir 'candle.exe') -nologo ("-dStageDir=" + $stageTop) -out (Join-Path $buildDir 'files.wixobj') $filesWxs
+          if ($LASTEXITCODE -ne 0) { throw 'candle failed' }
+          $msi = Join-Path $repo ("dist/animepahe-downloader-{0}.msi" -f $ver)
+          & (Join-Path $wixDir 'light.exe') -nologo -sval -o $msi (Join-Path $buildDir 'product.wixobj') (Join-Path $buildDir 'files.wixobj')
+          if ($LASTEXITCODE -ne 0) { throw 'light failed' }
+          $pdb = [IO.Path]::ChangeExtension($msi, '.wixpdb')
+          if (Test-Path $pdb) { Remove-Item $pdb -Force }
+          Write-Host ('Packaged MSI: ' + $msi)
+
+      # --- Linux: portable tarball ---
+      - name: Package Linux tarball
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          base="animepahe-downloader-${VERSION}-linux-x64"
+          stageTop="dist/stage/${base}"
+          rm -rf "$stageTop"
+          mkdir -p "$stageTop"
+          cp -r dist/build-ap-cli/animepahe-downloader/. "$stageTop/"
+          cp -r dist/build-ap-gui/animepahe-downloader-gui/. "$stageTop/"
+          cp LICENSE "$stageTop/LICENSE.txt"
+          cp packaging/linux/animepahe-downloader.desktop "$stageTop/"
+          cp media/app_icon.png "$stageTop/animepahe-downloader.png"
+          tar -czf "dist/${base}.tar.gz" -C "$stageTop" .
+          ls -lh dist/
+
+      # --- Linux: .deb (best-effort; the tarball above is the fallback) ---
+      - name: Package Linux deb (best-effort)
+        if: runner.os == 'Linux'
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          base="animepahe-downloader-${VERSION}-linux-x64"
+          deb="dist/deb"
+          rm -rf "$deb"
+          mkdir -p "$deb/DEBIAN" \
+            "$deb/opt/animepahe-downloader" \
+            "$deb/usr/bin" \
+            "$deb/usr/share/applications" \
+            "$deb/usr/share/icons/hicolor/512x512/apps" \
+            "$deb/usr/share/doc/animepahe-downloader"
+          cp -r dist/build-ap-cli/animepahe-downloader/. "$deb/opt/animepahe-downloader/"
+          cp -r dist/build-ap-gui/animepahe-downloader-gui/. "$deb/opt/animepahe-downloader/"
+          printf '#!/bin/sh\nexec /opt/animepahe-downloader/animepahe-downloader "$@"\n' > "$deb/usr/bin/animepahe-downloader"
+          printf '#!/bin/sh\nexec /opt/animepahe-downloader/animepahe-downloader-gui "$@"\n' > "$deb/usr/bin/animepahe-downloader-gui"
+          chmod +x "$deb/usr/bin/animepahe-downloader" "$deb/usr/bin/animepahe-downloader-gui"
+          install -m 0644 packaging/linux/animepahe-downloader.desktop "$deb/usr/share/applications/animepahe-downloader.desktop"
+          install -m 0644 media/app_icon.png "$deb/usr/share/icons/hicolor/512x512/apps/animepahe-downloader.png"
+          cp LICENSE "$deb/usr/share/doc/animepahe-downloader/"
+          arch="$(dpkg --print-architecture)"
+          dep_list="$(ldd dist/build-ap-cli/animepahe-downloader/animepahe-downloader | awk '/=> \// {print $3}' | sort -u | while read -r f; do dpkg -S "$f" 2>/dev/null || true; done | cut -d' ' -f1 | sed 's/:.*//' | sort -u)"
+          deps="$(printf '%s' "$dep_list" | paste -sd ',' - | sed 's/,/, /g')"
+          [ -n "$deps" ] || deps="libc6"
+          sed -e "s/__VERSION__/${VERSION}/g" \
+              -e "s/__ARCH__/${arch}/g" \
+              -e "s/__DEPENDS__/${deps}/g" \
+              packaging/linux/control.template > "$deb/DEBIAN/control"
+          cat "$deb/DEBIAN/control"
+          dpkg-deb --root-owner-group --build "$deb" "dist/${base}.deb"
+          rm -rf "$deb"
+          ls -lh dist/
+
+      # --- macOS: CLI exe + GUI .app bundle (ad-hoc signed) in tarball + dmg ---
+      - name: Package macOS tarball and dmg
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          base="animepahe-downloader-${VERSION}-macos-arm64"
+          stageTop="dist/stage/${base}"
+          rm -rf "$stageTop"
+          mkdir -p "$stageTop"
+          cp -r dist/build-ap-cli/animepahe-downloader/. "$stageTop/"
+          cp -r dist/build-ap-gui/animepahe-downloader-gui.app "$stageTop/"
+          cp LICENSE "$stageTop/LICENSE.txt"
+          # Ad-hoc signature so macOS does not report the GUI as "damaged".
+          # (Not notarized: first launch still needs right-click -> Open.)
+          xattr -cr "$stageTop/animepahe-downloader-gui.app" || true
+          codesign --force --deep --sign - "$stageTop/animepahe-downloader-gui.app"
+          codesign --verify "$stageTop/animepahe-downloader-gui.app"
+          tar -czf "dist/${base}.tar.gz" -C "$stageTop" .
+          ln -s /Applications "$stageTop/Applications"
+          hdiutil create -volname "AnimePahe Downloader" -srcfolder "$stageTop" -ov -format UDZO "dist/${base}.dmg"
+          ls -lh dist/
+
+      - name: Upload release assets
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-${{ matrix.label }}
+          path: |
+            dist/*.zip
+            dist/*.msi
+            dist/*.tar.gz
+            dist/*.deb
+            dist/*.dmg
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub release
+    needs: [resolve, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ needs.resolve.outputs.tag }}
+      VERSION: ${{ needs.resolve.outputs.version }}
+      PRERELEASE: ${{ needs.resolve.outputs.prerelease }}
+      DRAFT: ${{ needs.resolve.outputs.draft }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Create or update release tag
+        env:
+          TAG: ${{ needs.resolve.outputs.tag }}
+          VERSION: ${{ needs.resolve.outputs.version }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898280+github-actions[bot]@users.noreply.github.com"
+          if git fetch --no-tags origin "refs/tags/${TAG}" 2>/dev/null; then
+            existing="$(git rev-parse 'FETCH_HEAD^{commit}')"
+            if [ "$existing" = "$COMMIT_SHA" ]; then
+              echo "Tag '$TAG' already exists at $COMMIT_SHA; reusing it."
+              exit 0
+            fi
+            echo "Moving tag '$TAG' from $existing to $COMMIT_SHA..."
+            git tag -fa "$TAG" -m "animepahe-downloader-${VERSION}" "$COMMIT_SHA"
+            git push --force origin "refs/tags/${TAG}"
+            exit 0
+          fi
+          git tag -a "$TAG" -m "animepahe-downloader-${VERSION}" "$COMMIT_SHA"
+          git push origin "$TAG"
+          echo "Created tag '$TAG' at $COMMIT_SHA"
+
+      - name: Download release assets
+        uses: actions/download-artifact@v8
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: dist
+
+      - name: Generate checksums
+        run: |
+          set -euo pipefail
+          cd dist
+          sha256sum * > checksums.txt
+          cat checksums.txt
+
+      - name: Create or replace GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          title="animepahe-downloader-${VERSION}"
+          # Delete any existing published or draft release for this tag so the new release cleanly replaces it.
+          ids="$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=100" | \
+            TAG="$TAG" python3 -c 'import json,os,sys; t=os.environ["TAG"]; print("\n".join(str(r["id"]) for r in json.load(sys.stdin) if r.get("tag_name")==t))')"
+          for id in $ids; do
+            echo "Deleting existing release id=${id} for tag '${TAG}'..."
+            gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/${id}"
+          done
+          args=(--title "$title" --generate-notes)
+          if [ "$PRERELEASE" = "true" ]; then args+=(--prerelease); fi
+          if [ "$DRAFT" = "true" ]; then args+=(--draft); fi
+          gh release create "$TAG" "${args[@]}" --repo "$GITHUB_REPOSITORY" dist/*

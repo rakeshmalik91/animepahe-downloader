@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=AnimePahe Downloader
+GenericName=Anime Downloader
+Comment=AnimePahe Downloader - scrape and download anime from animepahe
+Exec=animepahe-downloader-gui
+Icon=animepahe-downloader
+Terminal=false
+Categories=Network;FileTransfer;
+Keywords=anime;download;animepahe;
+StartupNotify=true
+StartupWMClass=animepahe-downloader-gui

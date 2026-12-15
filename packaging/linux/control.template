@@ -1,0 +1,12 @@
+Package: animepahe-downloader
+Version: __VERSION__
+Section: net
+Priority: optional
+Architecture: __ARCH__
+Maintainer: Rakesh Malik
+Homepage: https://github.com/rakeshmalik91/animepahe-downloader
+Depends: __DEPENDS__
+Description: AnimePahe Downloader
+ Scrape and download anime from animepahe with per-episode tracking.
+ Ships the animepahe-downloader CLI and the animepahe-downloader-gui
+ GUI; My-IDM can launch both from its bundled copy.
