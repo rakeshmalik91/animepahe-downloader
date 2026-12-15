@@ -341,10 +341,13 @@ jobs:
           cp -r dist/build-ap-cli/animepahe-downloader/. "$stageTop/"
           cp -r dist/build-ap-gui/animepahe-downloader-gui.app "$stageTop/"
           cp LICENSE "$stageTop/LICENSE.txt"
-          # Ad-hoc signature so macOS does not report the GUI as "damaged".
-          # (Not notarized: first launch still needs right-click -> Open.)
+          # PyInstaller ad-hoc signs the .app bundle at build time. Do NOT
+          # re-sign with --deep here: that corrupts the sealed resources
+          # (dist-info dirs under Contents/Frameworks) and codesign then
+          # rejects the bundle. Just strip quarantine attrs and verify
+          # PyInstaller's own signature. (Not notarized: first launch
+          # still needs right-click -> Open.)
           xattr -cr "$stageTop/animepahe-downloader-gui.app" || true
-          codesign --force --deep --sign - "$stageTop/animepahe-downloader-gui.app"
           codesign --verify "$stageTop/animepahe-downloader-gui.app"
           tar -czf "dist/${base}.tar.gz" -C "$stageTop" .
           ln -s /Applications "$stageTop/Applications"
