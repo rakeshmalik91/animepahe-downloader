@@ -177,16 +177,20 @@ jobs:
           python packaging/make_version_info.py --product animepahe-downloader --date "$VERSION" --out build/ver-cli.txt
           python packaging/make_version_info.py --product animepahe-downloader-gui --date "$VERSION" --out build/ver-gui.txt
           DATA_SEP=":"
-          CLI_ICON=()
-          GUI_ICON=()
-          CLI_VER=()
-          GUI_VER=()
+          # Optional-arg strings, not arrays: macOS ships bash 3.2, where
+          # expanding an empty array under `set -u` is a fatal
+          # "unbound variable" error. These values are single controlled
+          # tokens (no spaces), so unquoted word-splitting below is safe.
+          CLI_ICON_ARGS=""
+          GUI_ICON_ARGS=""
+          CLI_VER_ARGS=""
+          GUI_VER_ARGS=""
           if [ "$RUNNER_OS" = "Windows" ]; then
             DATA_SEP=";"
-            CLI_ICON=(--icon media/app_icon.ico)
-            GUI_ICON=(--icon media/app_icon.ico)
-            CLI_VER=(--version-file build/ver-cli.txt)
-            GUI_VER=(--version-file build/ver-gui.txt)
+            CLI_ICON_ARGS="--icon media/app_icon.ico"
+            GUI_ICON_ARGS="--icon media/app_icon.ico"
+            CLI_VER_ARGS="--version-file build/ver-cli.txt"
+            GUI_VER_ARGS="--version-file build/ver-gui.txt"
           fi
           if [ "$RUNNER_OS" = "macOS" ]; then
             # Best-effort .icns for the GUI bundle from media/app_icon.png.
@@ -197,7 +201,7 @@ jobs:
               sips -z "$1" "$2" media/app_icon.png --out "$iconset/$3.png" >/dev/null 2>&1 || true
             done
             if iconutil -c icns "$iconset" -o build/app.icns 2>/dev/null; then
-              GUI_ICON=(--icon build/app.icns)
+              GUI_ICON_ARGS="--icon build/app.icns"
             else
               echo "::warning::icns generation failed; GUI bundle ships without an icon"
             fi
@@ -206,14 +210,14 @@ jobs:
           echo "--- Building animepahe-downloader.exe (CLI) ---"
           python -m PyInstaller --noconfirm --clean --onedir --console \
               --name animepahe-downloader --contents-directory _internal-cli \
-              "${CLI_ICON[@]}" "${CLI_VER[@]}" --paths . \
+              $CLI_ICON_ARGS $CLI_VER_ARGS --paths . \
               --hidden-import modules.my_idm --hidden-import modules.browser_embed --hidden-import modules.db \
               "${EXCLUDES[@]}" \
               --workpath build/pyi-cli --distpath dist/build-ap-cli animepahe_download.py
           echo "--- Building animepahe-downloader-gui (GUI) ---"
           python -m PyInstaller --noconfirm --clean --onedir --windowed \
               --name animepahe-downloader-gui --contents-directory _internal-gui \
-              "${GUI_ICON[@]}" "${GUI_VER[@]}" --paths . \
+              $GUI_ICON_ARGS $GUI_VER_ARGS --paths . \
               --hidden-import modules.my_idm --hidden-import modules.browser_embed --hidden-import modules.db \
               "${EXCLUDES[@]}" \
               --add-data "media/app_icon.ico${DATA_SEP}media" --add-data "media/app_icon.png${DATA_SEP}media" \
