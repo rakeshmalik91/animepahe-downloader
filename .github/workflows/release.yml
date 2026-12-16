@@ -1,17 +1,23 @@
 name: Release
 
 # Builds AnimePahe Downloader for Windows, Linux, and macOS and publishes
-# the assets to a GitHub Release, following rawsuite-pick's release
-# workflow. Manual trigger only: run it from the Actions tab (or
-# `gh workflow run release.yml`). It always builds the latest commit on
-# main and never runs automatically on pushes or tags. Once verify and
-# all builds pass, publish moves/creates the tag at that commit and
-# replaces any existing release for that tag.
+# portable archives to a GitHub Release. Manual trigger only: run it from
+# the Actions tab (or `gh workflow run release.yml`). It always builds the
+# latest commit on main and never runs automatically on pushes or tags.
+# Once verify and all builds pass, publish moves/creates the tag at that
+# commit and replaces any existing release for that tag.
 #
-# Asset naming (Windows keeps the release.bat names for compatibility):
-#   animepahe-downloader-<ver>.zip | .msi            (windows-latest)
-#   animepahe-downloader-<ver>-linux-x64.tar.gz | .deb
-#   animepahe-downloader-<ver>-macos-arm64.tar.gz | .dmg
+# Release name: animepahe-downloader-YYYY.MM.DD, tag: YYYY.MM.DD
+# (today's UTC date unless the version input overrides it).
+#
+# Portable archives only - no installers (no MSI, .deb, or .dmg):
+#   animepahe-downloader-<ver>-windows-x64.zip      CLI + GUI (windows-latest)
+#   animepahe-downloader-<ver>-linux-x64.tar.gz     CLI only  (ubuntu-latest)
+#   animepahe-downloader-<ver>-macos-arm64.tar.gz   CLI only  (macos-latest)
+#
+# The Windows zip name still matches the `animepahe-downloader-*.zip`
+# pattern My-IDM's release uses to bundle this build, and the
+# linux-x64/macos-arm64 tarball names are unchanged.
 on:
   workflow_dispatch:
     inputs:
@@ -170,114 +176,75 @@ jobs:
       # --exclude-module list is load-bearing: tqdm's optional notebook
       # support statically imports IPython/ipykernel, which drags in
       # PySide6/torch/tensorflow from the build environment if present.
-      - name: Build executables (PyInstaller)
+      - name: Build CLI executable (PyInstaller)
         shell: bash
         run: |
           set -euo pipefail
           python packaging/make_version_info.py --product animepahe-downloader --date "$VERSION" --out build/ver-cli.txt
-          python packaging/make_version_info.py --product animepahe-downloader-gui --date "$VERSION" --out build/ver-gui.txt
-          DATA_SEP=":"
-          # Optional-arg strings, not arrays: macOS ships bash 3.2, where
-          # expanding an empty array under `set -u` is a fatal
-          # "unbound variable" error. These values are single controlled
-          # tokens (no spaces), so unquoted word-splitting below is safe.
           CLI_ICON_ARGS=""
-          GUI_ICON_ARGS=""
           CLI_VER_ARGS=""
-          GUI_VER_ARGS=""
           if [ "$RUNNER_OS" = "Windows" ]; then
-            DATA_SEP=";"
             CLI_ICON_ARGS="--icon media/app_icon.ico"
-            GUI_ICON_ARGS="--icon media/app_icon.ico"
             CLI_VER_ARGS="--version-file build/ver-cli.txt"
-            GUI_VER_ARGS="--version-file build/ver-gui.txt"
-          fi
-          if [ "$RUNNER_OS" = "macOS" ]; then
-            # Best-effort .icns for the GUI bundle from media/app_icon.png.
-            iconset="$(mktemp -d)/animepahe.iconset"
-            mkdir -p "$iconset"
-            for spec in "16 16 icon_16x16" "32 32 icon_16x16@2x" "32 32 icon_32x32" "64 64 icon_32x32@2x" "128 128 icon_128x128" "256 256 icon_128x128@2x" "256 256 icon_256x256" "512 512 icon_256x256@2x" "512 512 icon_512x512"; do
-              set -- $spec
-              sips -z "$1" "$2" media/app_icon.png --out "$iconset/$3.png" >/dev/null 2>&1 || true
-            done
-            if iconutil -c icns "$iconset" -o build/app.icns 2>/dev/null; then
-              GUI_ICON_ARGS="--icon build/app.icns"
-            else
-              echo "::warning::icns generation failed; GUI bundle ships without an icon"
-            fi
           fi
           EXCLUDES=(--exclude-module IPython --exclude-module ipykernel --exclude-module tqdm.notebook --exclude-module torch --exclude-module tensorflow --exclude-module keras --exclude-module transformers --exclude-module cv2 --exclude-module scipy --exclude-module sklearn --exclude-module pandas --exclude-module matplotlib --exclude-module PySide6 --exclude-module PyQt6 --exclude-module PyQt5)
-          echo "--- Building animepahe-downloader.exe (CLI) ---"
+          echo "--- Building animepahe-downloader (CLI) ---"
           python -m PyInstaller --noconfirm --clean --onedir --console \
               --name animepahe-downloader --contents-directory _internal-cli \
               $CLI_ICON_ARGS $CLI_VER_ARGS --paths . \
               --hidden-import modules.my_idm --hidden-import modules.browser_embed --hidden-import modules.db \
               "${EXCLUDES[@]}" \
               --workpath build/pyi-cli --distpath dist/build-ap-cli animepahe_download.py
-          echo "--- Building animepahe-downloader-gui (GUI) ---"
+
+      # GUI ships on Windows only; Linux/macOS portables are CLI-only.
+      - name: Build GUI executable (Windows only)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python packaging/make_version_info.py --product animepahe-downloader-gui --date "$VERSION" --out build/ver-gui.txt
+          EXCLUDES=(--exclude-module IPython --exclude-module ipykernel --exclude-module tqdm.notebook --exclude-module torch --exclude-module tensorflow --exclude-module keras --exclude-module transformers --exclude-module cv2 --exclude-module scipy --exclude-module sklearn --exclude-module pandas --exclude-module matplotlib --exclude-module PySide6 --exclude-module PyQt6 --exclude-module PyQt5)
+          echo "--- Building animepahe-downloader-gui (GUI, Windows only) ---"
           python -m PyInstaller --noconfirm --clean --onedir --windowed \
               --name animepahe-downloader-gui --contents-directory _internal-gui \
-              $GUI_ICON_ARGS $GUI_VER_ARGS --paths . \
+              --icon media/app_icon.ico --version-file build/ver-gui.txt --paths . \
               --hidden-import modules.my_idm --hidden-import modules.browser_embed --hidden-import modules.db \
               "${EXCLUDES[@]}" \
-              --add-data "media/app_icon.ico${DATA_SEP}media" --add-data "media/app_icon.png${DATA_SEP}media" \
+              --add-data "media/app_icon.ico;media" --add-data "media/app_icon.png;media" \
               --workpath build/pyi-gui --distpath dist/build-ap-gui run.pyw
 
-      # --- Windows: portable zip (same layout and names as release.bat) ---
-      - name: Package Windows zip
+      - name: Smoke test frozen CLI (--help)
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            exe="dist/build-ap-cli/animepahe-downloader/animepahe-downloader.exe"
+            test -f "dist/build-ap-gui/animepahe-downloader-gui/animepahe-downloader-gui.exe"
+          else
+            exe="dist/build-ap-cli/animepahe-downloader/animepahe-downloader"
+          fi
+          out="$("$exe" --help)"
+          printf '%s\n' "$out" | head -n 3
+          printf '%s' "$out" | grep -q "AnimePahe Auto-Downloader"
+
+      # --- Windows: portable zip with CLI + GUI (same layout as release.bat) ---
+      - name: Package Windows zip (CLI + GUI)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $repo = $env:GITHUB_WORKSPACE
-          $stageTop = Join-Path $repo ("dist/stage/animepahe-downloader-{0}" -f $env:VERSION)
+          $stageTop = Join-Path $repo ("dist/stage/animepahe-downloader-{0}-windows-x64" -f $env:VERSION)
           New-Item -ItemType Directory -Force -Path $stageTop | Out-Null
           Copy-Item -Recurse -Force (Join-Path $repo 'dist/build-ap-cli/animepahe-downloader/*') $stageTop
           Copy-Item -Recurse -Force (Join-Path $repo 'dist/build-ap-gui/animepahe-downloader-gui/*') $stageTop
           Copy-Item (Join-Path $repo 'LICENSE') (Join-Path $stageTop 'LICENSE.txt')
-          $zip = Join-Path $repo ("dist/animepahe-downloader-{0}.zip" -f $env:VERSION)
+          $zip = Join-Path $repo ("dist/animepahe-downloader-{0}-windows-x64.zip" -f $env:VERSION)
           Compress-Archive -Path $stageTop -CompressionLevel Optimal -DestinationPath $zip -Force
           Write-Host ('Packaged: ' + $zip)
 
-      # --- Windows: MSI installer via WiX (same flow as release.bat) ---
-      - name: Build MSI installer
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $repo = $env:GITHUB_WORKSPACE
-          $ver = $env:VERSION
-          $stageTop = Join-Path $repo ("dist/stage/animepahe-downloader-{0}" -f $ver)
-          $buildDir = Join-Path $repo 'build/release'
-          New-Item -ItemType Directory -Force -Path $buildDir | Out-Null
-          $wixDir = Join-Path $env:RUNNER_TEMP 'wix314'
-          if (-not (Test-Path (Join-Path $wixDir 'light.exe'))) {
-              $wixZip = Join-Path $env:RUNNER_TEMP 'wix314-binaries.zip'
-              Invoke-WebRequest -Uri 'https://github.com/wixtoolset/wix3/releases/download/wix3141rtm/wix314-binaries.zip' -OutFile $wixZip
-              $actualHash = (Get-FileHash $wixZip -Algorithm SHA256).Hash.ToLower()
-              $expectedHash = '6ac824e1642d6f7277d0ed7ea09411a508f6116ba6fae0aa5f2c7daa2ff43d31'
-              if ($actualHash -ne $expectedHash) { throw "WiX SHA-256 mismatch: got $actualHash, expected $expectedHash" }
-              Expand-Archive -LiteralPath $wixZip -DestinationPath $wixDir -Force
-          }
-          $p = $ver -split '\.'
-          $buildNo = ([int]$p[0] - 2000) * 372 + [int]$p[1] * 31 + [int]$p[2]
-          $msiVer = "1.0.$buildNo"
-          $filesWxs = Join-Path $buildDir 'files.wxs'
-          & (Join-Path $wixDir 'heat.exe') dir $stageTop -cg Files -dr INSTALLDIR -out $filesWxs -srd -gg -scom -sreg -var var.StageDir
-          if ($LASTEXITCODE -ne 0) { throw 'heat failed' }
-          & (Join-Path $wixDir 'candle.exe') -nologo ("-dProductVersion=" + $msiVer) -out (Join-Path $buildDir 'product.wixobj') (Join-Path $repo 'packaging/product.wxs')
-          if ($LASTEXITCODE -ne 0) { throw 'candle failed' }
-          & (Join-Path $wixDir 'candle.exe') -nologo ("-dStageDir=" + $stageTop) -out (Join-Path $buildDir 'files.wixobj') $filesWxs
-          if ($LASTEXITCODE -ne 0) { throw 'candle failed' }
-          $msi = Join-Path $repo ("dist/animepahe-downloader-{0}.msi" -f $ver)
-          & (Join-Path $wixDir 'light.exe') -nologo -sval -o $msi (Join-Path $buildDir 'product.wixobj') (Join-Path $buildDir 'files.wixobj')
-          if ($LASTEXITCODE -ne 0) { throw 'light failed' }
-          $pdb = [IO.Path]::ChangeExtension($msi, '.wixpdb')
-          if (Test-Path $pdb) { Remove-Item $pdb -Force }
-          Write-Host ('Packaged MSI: ' + $msi)
-
-      # --- Linux: portable tarball ---
-      - name: Package Linux tarball
+      # --- Linux: portable tarball (CLI only) ---
+      - name: Package Linux tarball (CLI only)
         if: runner.os == 'Linux'
         run: |
           set -euo pipefail
@@ -286,51 +253,12 @@ jobs:
           rm -rf "$stageTop"
           mkdir -p "$stageTop"
           cp -r dist/build-ap-cli/animepahe-downloader/. "$stageTop/"
-          cp -r dist/build-ap-gui/animepahe-downloader-gui/. "$stageTop/"
           cp LICENSE "$stageTop/LICENSE.txt"
-          cp packaging/linux/animepahe-downloader.desktop "$stageTop/"
-          cp media/app_icon.png "$stageTop/animepahe-downloader.png"
           tar -czf "dist/${base}.tar.gz" -C "$stageTop" .
           ls -lh dist/
 
-      # --- Linux: .deb (best-effort; the tarball above is the fallback) ---
-      - name: Package Linux deb (best-effort)
-        if: runner.os == 'Linux'
-        continue-on-error: true
-        run: |
-          set -euo pipefail
-          base="animepahe-downloader-${VERSION}-linux-x64"
-          deb="dist/deb"
-          rm -rf "$deb"
-          mkdir -p "$deb/DEBIAN" \
-            "$deb/opt/animepahe-downloader" \
-            "$deb/usr/bin" \
-            "$deb/usr/share/applications" \
-            "$deb/usr/share/icons/hicolor/512x512/apps" \
-            "$deb/usr/share/doc/animepahe-downloader"
-          cp -r dist/build-ap-cli/animepahe-downloader/. "$deb/opt/animepahe-downloader/"
-          cp -r dist/build-ap-gui/animepahe-downloader-gui/. "$deb/opt/animepahe-downloader/"
-          printf '#!/bin/sh\nexec /opt/animepahe-downloader/animepahe-downloader "$@"\n' > "$deb/usr/bin/animepahe-downloader"
-          printf '#!/bin/sh\nexec /opt/animepahe-downloader/animepahe-downloader-gui "$@"\n' > "$deb/usr/bin/animepahe-downloader-gui"
-          chmod +x "$deb/usr/bin/animepahe-downloader" "$deb/usr/bin/animepahe-downloader-gui"
-          install -m 0644 packaging/linux/animepahe-downloader.desktop "$deb/usr/share/applications/animepahe-downloader.desktop"
-          install -m 0644 media/app_icon.png "$deb/usr/share/icons/hicolor/512x512/apps/animepahe-downloader.png"
-          cp LICENSE "$deb/usr/share/doc/animepahe-downloader/"
-          arch="$(dpkg --print-architecture)"
-          dep_list="$(ldd dist/build-ap-cli/animepahe-downloader/animepahe-downloader | awk '/=> \// {print $3}' | sort -u | while read -r f; do dpkg -S "$f" 2>/dev/null || true; done | cut -d' ' -f1 | sed 's/:.*//' | sort -u)"
-          deps="$(printf '%s' "$dep_list" | paste -sd ',' - | sed 's/,/, /g')"
-          [ -n "$deps" ] || deps="libc6"
-          sed -e "s/__VERSION__/${VERSION}/g" \
-              -e "s/__ARCH__/${arch}/g" \
-              -e "s/__DEPENDS__/${deps}/g" \
-              packaging/linux/control.template > "$deb/DEBIAN/control"
-          cat "$deb/DEBIAN/control"
-          dpkg-deb --root-owner-group --build "$deb" "dist/${base}.deb"
-          rm -rf "$deb"
-          ls -lh dist/
-
-      # --- macOS: CLI exe + GUI .app bundle (ad-hoc signed) in tarball + dmg ---
-      - name: Package macOS tarball and dmg
+      # --- macOS: portable tarball (CLI only) ---
+      - name: Package macOS tarball (CLI only)
         if: runner.os == 'macOS'
         run: |
           set -euo pipefail
@@ -339,20 +267,8 @@ jobs:
           rm -rf "$stageTop"
           mkdir -p "$stageTop"
           cp -r dist/build-ap-cli/animepahe-downloader/. "$stageTop/"
-          cp -r dist/build-ap-gui/animepahe-downloader-gui.app "$stageTop/"
           cp LICENSE "$stageTop/LICENSE.txt"
-          # PyInstaller's build-time bundle signature fails
-          # `codesign --verify` on its own dist-info-laden bundles, and
-          # re-signing --deep corrupts the sealed resources further. For
-          # this ad-hoc (non-notarized) distribution the usable state is
-          # unsigned + quarantine-stripped: macOS then shows the standard
-          # right-click -> Open prompt instead of "app is damaged".
-          codesign --remove-signature "$stageTop/animepahe-downloader-gui.app" || true
-          xattr -cr "$stageTop/animepahe-downloader-gui.app" || true
-          echo "::warning::macOS bundle is unsigned (ad-hoc distribution); first launch needs right-click -> Open (or: xattr -cr <app>)"
           tar -czf "dist/${base}.tar.gz" -C "$stageTop" .
-          ln -s /Applications "$stageTop/Applications"
-          hdiutil create -volname "AnimePahe Downloader" -srcfolder "$stageTop" -ov -format UDZO "dist/${base}.dmg"
           ls -lh dist/
 
       - name: Upload release assets
@@ -361,10 +277,7 @@ jobs:
           name: release-${{ matrix.label }}
           path: |
             dist/*.zip
-            dist/*.msi
             dist/*.tar.gz
-            dist/*.deb
-            dist/*.dmg
           if-no-files-found: error
 
   publish:

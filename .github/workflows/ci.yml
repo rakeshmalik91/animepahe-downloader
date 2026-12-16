@@ -1,0 +1,209 @@
+# Cross-platform CI.
+#
+# The CLI is tested and built on Windows, Linux and macOS. The Tk GUI is
+# built on Windows only (it ships only in the Windows portable; Linux and
+# macOS releases are CLI-only). The build job freezes the same portable
+# archives the manual Release workflow publishes, smoke-tests the frozen
+# CLI with `--help`, and uploads them as short-lived artifacts - it never
+# creates tags or releases.
+#
+# The GUI test module (tests/test_gui_progress.py) tolerates a missing
+# display by falling back to mocks, so the full suite runs headless on
+# every platform; Linux additionally runs under xvfb so a real Tk root
+# can be created when available.
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  PYTHONPATH: .
+
+jobs:
+  test:
+    name: tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      # One platform failing must not mask the others.
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install xvfb (Tk GUI tests, Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pytest
+
+      - name: Run tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            xvfb-run -a python -m pytest -q
+          else
+            python -m pytest -q
+          fi
+
+  build:
+    name: build portable (${{ matrix.label }})
+    needs: test
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: windows-x64
+            os: windows-latest
+          - label: linux-x64
+            os: ubuntu-latest
+          - label: macos-arm64
+            os: macos-latest
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install -r packaging/requirements-build.txt
+
+      # The --exclude-module list is load-bearing: tqdm's optional notebook
+      # support statically imports IPython/ipykernel, which drags in
+      # PySide6/torch/tensorflow from the build environment if present.
+      # (Same list as scripts/release.bat and the Release workflow.)
+      - name: Build CLI executable (PyInstaller)
+        shell: bash
+        run: |
+          set -euo pipefail
+          ci_version="$(date -u +%Y.%m.%d)"
+          echo "CI_VERSION=$ci_version" >> "$GITHUB_ENV"
+          python packaging/make_version_info.py --product animepahe-downloader --date "$ci_version" --out build/ver-cli.txt
+          CLI_ICON_ARGS=""
+          CLI_VER_ARGS=""
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            CLI_ICON_ARGS="--icon media/app_icon.ico"
+            CLI_VER_ARGS="--version-file build/ver-cli.txt"
+          fi
+          EXCLUDES=(--exclude-module IPython --exclude-module ipykernel --exclude-module tqdm.notebook --exclude-module torch --exclude-module tensorflow --exclude-module keras --exclude-module transformers --exclude-module cv2 --exclude-module scipy --exclude-module sklearn --exclude-module pandas --exclude-module matplotlib --exclude-module PySide6 --exclude-module PyQt6 --exclude-module PyQt5)
+          python -m PyInstaller --noconfirm --clean --onedir --console \
+              --name animepahe-downloader --contents-directory _internal-cli \
+              $CLI_ICON_ARGS $CLI_VER_ARGS --paths . \
+              --hidden-import modules.my_idm --hidden-import modules.browser_embed --hidden-import modules.db \
+              "${EXCLUDES[@]}" \
+              --workpath build/pyi-cli --distpath dist/build-ap-cli animepahe_download.py
+
+      # GUI ships on Windows only; Linux/macOS portables are CLI-only.
+      - name: Build GUI executable (Windows only)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python packaging/make_version_info.py --product animepahe-downloader-gui --date "$CI_VERSION" --out build/ver-gui.txt
+          EXCLUDES=(--exclude-module IPython --exclude-module ipykernel --exclude-module tqdm.notebook --exclude-module torch --exclude-module tensorflow --exclude-module keras --exclude-module transformers --exclude-module cv2 --exclude-module scipy --exclude-module sklearn --exclude-module pandas --exclude-module matplotlib --exclude-module PySide6 --exclude-module PyQt6 --exclude-module PyQt5)
+          python -m PyInstaller --noconfirm --clean --onedir --windowed \
+              --name animepahe-downloader-gui --contents-directory _internal-gui \
+              --icon media/app_icon.ico --version-file build/ver-gui.txt --paths . \
+              --hidden-import modules.my_idm --hidden-import modules.browser_embed --hidden-import modules.db \
+              "${EXCLUDES[@]}" \
+              --add-data "media/app_icon.ico;media" --add-data "media/app_icon.png;media" \
+              --workpath build/pyi-gui --distpath dist/build-ap-gui run.pyw
+
+      - name: Smoke test frozen CLI (--help)
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            exe="dist/build-ap-cli/animepahe-downloader/animepahe-downloader.exe"
+            test -f "dist/build-ap-gui/animepahe-downloader-gui/animepahe-downloader-gui.exe"
+          else
+            exe="dist/build-ap-cli/animepahe-downloader/animepahe-downloader"
+          fi
+          out="$("$exe" --help)"
+          printf '%s\n' "$out" | head -n 3
+          printf '%s' "$out" | grep -q "AnimePahe Auto-Downloader"
+
+      # --- Windows: portable zip with CLI + GUI (same layout as release) ---
+      - name: Package Windows zip (CLI + GUI)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $repo = $env:GITHUB_WORKSPACE
+          $stageTop = Join-Path $repo ("dist/stage/animepahe-downloader-{0}-windows-x64" -f $env:CI_VERSION)
+          New-Item -ItemType Directory -Force -Path $stageTop | Out-Null
+          Copy-Item -Recurse -Force (Join-Path $repo 'dist/build-ap-cli/animepahe-downloader/*') $stageTop
+          Copy-Item -Recurse -Force (Join-Path $repo 'dist/build-ap-gui/animepahe-downloader-gui/*') $stageTop
+          Copy-Item (Join-Path $repo 'LICENSE') (Join-Path $stageTop 'LICENSE.txt')
+          $zip = Join-Path $repo ("dist/animepahe-downloader-{0}-windows-x64.zip" -f $env:CI_VERSION)
+          Compress-Archive -Path $stageTop -CompressionLevel Optimal -DestinationPath $zip -Force
+          Write-Host ('Packaged: ' + $zip)
+
+      # --- Linux: portable tarball (CLI only) ---
+      - name: Package Linux tarball (CLI only)
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          base="animepahe-downloader-${CI_VERSION}-linux-x64"
+          stageTop="dist/stage/${base}"
+          rm -rf "$stageTop"
+          mkdir -p "$stageTop"
+          cp -r dist/build-ap-cli/animepahe-downloader/. "$stageTop/"
+          cp LICENSE "$stageTop/LICENSE.txt"
+          tar -czf "dist/${base}.tar.gz" -C "$stageTop" .
+          ls -lh dist/
+
+      # --- macOS: portable tarball (CLI only) ---
+      - name: Package macOS tarball (CLI only)
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          base="animepahe-downloader-${CI_VERSION}-macos-arm64"
+          stageTop="dist/stage/${base}"
+          rm -rf "$stageTop"
+          mkdir -p "$stageTop"
+          cp -r dist/build-ap-cli/animepahe-downloader/. "$stageTop/"
+          cp LICENSE "$stageTop/LICENSE.txt"
+          tar -czf "dist/${base}.tar.gz" -C "$stageTop" .
+          ls -lh dist/
+
+      - name: Upload portable artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: ci-${{ matrix.label }}
+          path: |
+            dist/*.zip
+            dist/*.tar.gz
+          if-no-files-found: error
+          retention-days: 14
