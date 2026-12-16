@@ -123,6 +123,29 @@ class QueueToolTip:
             self.tip_window = None
 
 
+def _load_scaled_photo(path, size):
+    """Load *path* (the 1024x1024 app icon) as a Tk photo scaled to *size* px.
+
+    Pillow gives the LANCZOS resize. It is a declared dependency, but the
+    fallback matters: a frozen build without it previously fell through to
+    ``tk.PhotoImage(file=...)`` at native 1024x1024, so the splash showed a
+    giant cropped icon that pushed the title/status off-screen. The Tk-only
+    fallback subsamples to at most *size* px instead of ever returning the
+    full-resolution image.
+    """
+    try:
+        from PIL import Image, ImageTk
+
+        img = Image.open(path).resize((size, size), Image.Resampling.LANCZOS)
+        return ImageTk.PhotoImage(img)
+    except Exception:
+        photo = tk.PhotoImage(file=path)
+        factor = max(1, -(-max(photo.width(), photo.height()) // size))
+        if factor > 1:
+            photo = photo.subsample(factor, factor)
+        return photo
+
+
 class SplashScreen:
     """A modern, sleek dark-themed splash screen with progress indicator."""
     def __init__(self, root):
@@ -150,19 +173,14 @@ class SplashScreen:
         content = tk.Frame(border_frame, bg="#181825")
         content.pack(fill=tk.BOTH, expand=True, padx=24, pady=18)
 
-        # App Icon
+        # App Icon (scaled: the source PNG is 1024x1024, the splash is 480x270)
         self.icon_photo = None
         icon_png = os.path.join(os.path.dirname(os.path.abspath(__file__)), "media", "app_icon.png")
         if os.path.exists(icon_png):
             try:
-                from PIL import Image, ImageTk
-                img = Image.open(icon_png).resize((72, 72), Image.Resampling.LANCZOS)
-                self.icon_photo = ImageTk.PhotoImage(img)
+                self.icon_photo = _load_scaled_photo(icon_png, 72)
             except Exception:
-                try:
-                    self.icon_photo = tk.PhotoImage(file=icon_png)
-                except Exception:
-                    pass
+                pass
 
         if self.icon_photo:
             lbl_icon = tk.Label(content, image=self.icon_photo, bg="#181825")
@@ -269,7 +287,7 @@ class AnimePaheGUI:
                 except Exception as exc:
                     log_debug(f"iconbitmap failed, falling back to iconphoto: {exc}")
             if not icon_set and os.path.exists(icon_png):
-                self.icon_image = tk.PhotoImage(file=icon_png)
+                self.icon_image = _load_scaled_photo(icon_png, 128)
                 self.root.iconphoto(True, self.icon_image)
         except Exception:
             pass

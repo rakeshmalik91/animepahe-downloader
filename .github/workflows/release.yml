@@ -176,6 +176,9 @@ jobs:
       # --exclude-module list is load-bearing: tqdm's optional notebook
       # support statically imports IPython/ipykernel, which drags in
       # PySide6/torch/tensorflow from the build environment if present.
+      # The h2/hpack/hyperframe hidden-imports are likewise load-bearing:
+      # httpx only imports them when http2=True (every scan), so they must
+      # be force-collected or the frozen CLI dies on client creation.
       - name: Build CLI executable (PyInstaller)
         shell: bash
         run: |
@@ -193,6 +196,7 @@ jobs:
               --name animepahe-downloader --contents-directory _internal-cli \
               $CLI_ICON_ARGS $CLI_VER_ARGS --paths . \
               --hidden-import modules.my_idm --hidden-import modules.browser_embed --hidden-import modules.db \
+              --hidden-import h2 --hidden-import hpack --hidden-import hyperframe \
               "${EXCLUDES[@]}" \
               --workpath build/pyi-cli --distpath dist/build-ap-cli animepahe_download.py
 
@@ -209,6 +213,7 @@ jobs:
               --name animepahe-downloader-gui --contents-directory _internal-gui \
               --icon media/app_icon.ico --version-file build/ver-gui.txt --paths . \
               --hidden-import modules.my_idm --hidden-import modules.browser_embed --hidden-import modules.db \
+              --hidden-import h2 --hidden-import hpack --hidden-import hyperframe \
               "${EXCLUDES[@]}" \
               --add-data "media/app_icon.ico;media" --add-data "media/app_icon.png;media" \
               --workpath build/pyi-gui --distpath dist/build-ap-gui run.pyw
@@ -339,12 +344,16 @@ jobs:
         run: |
           set -euo pipefail
           title="animepahe-downloader-${VERSION}"
-          # Delete any existing published or draft release for this tag so the new release cleanly replaces it.
-          ids="$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=100" | \
-            TAG="$TAG" python3 -c 'import json,os,sys; t=os.environ["TAG"]; print("\n".join(str(r["id"]) for r in json.load(sys.stdin) if r.get("tag_name")==t))')"
-          for id in $ids; do
-            echo "Deleting existing release id=${id} for tag '${TAG}'..."
-            gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/${id}"
+          # Replace any existing release (published or draft) for this tag:
+          # a same-day re-run must cleanly replace the earlier release
+          # instead of failing on `gh release create`. Delete by tag (gh
+          # resolves drafts too) and loop in case more than one exists.
+          for attempt in 1 2 3; do
+            if gh release delete "$TAG" --yes --repo "$GITHUB_REPOSITORY" 2>/dev/null; then
+              echo "Deleted existing release for tag '${TAG}' (attempt $attempt)."
+            else
+              break
+            fi
           done
           args=(--title "$title" --generate-notes)
           if [ "$PRERELEASE" = "true" ]; then args+=(--prerelease); fi

@@ -110,6 +110,7 @@ python -m PyInstaller --noconfirm --clean --onedir --console ^
     --contents-directory _internal-cli ^
     --version-file %BUILD_DIR%\ver-cli.txt --paths . ^
     --hidden-import modules.my_idm --hidden-import modules.browser_embed --hidden-import modules.db ^
+    --hidden-import h2 --hidden-import hpack --hidden-import hyperframe ^
     %EXCLUDES% ^
     --workpath %BUILD_DIR%\pyi-cli --distpath dist\build-ap-cli animepahe_download.py || goto :fail
 echo --- Building animepahe-downloader-gui.exe (GUI) ---
@@ -118,6 +119,7 @@ python -m PyInstaller --noconfirm --clean --onedir --windowed ^
     --contents-directory _internal-gui ^
     --version-file %BUILD_DIR%\ver-gui.txt --paths . ^
     --hidden-import modules.my_idm --hidden-import modules.browser_embed --hidden-import modules.db ^
+    --hidden-import h2 --hidden-import hpack --hidden-import hyperframe ^
     %EXCLUDES% ^
     --add-data "media\app_icon.ico;media" --add-data "media\app_icon.png;media" ^
     --workpath %BUILD_DIR%\pyi-gui --distpath dist\build-ap-gui run.pyw || goto :fail

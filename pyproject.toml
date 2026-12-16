@@ -6,7 +6,11 @@ readme = "README.md"
 requires-python = ">=3.10"
 
 dependencies = [
-    "httpx>=0.24.0",
+    # [http2] extra: the code creates httpx.Client(http2=True), which raises
+    # at runtime when the `h2` package is absent - exactly what broke frozen
+    # release builds that only installed the bare httpx dependency.
+    "httpx[http2]>=0.24.0",
+    "psutil>=5.9.0",
     "cloudscraper>=1.2.60",
     "requests>=2.28.0",
     "tqdm>=4.64.0",
@@ -14,6 +18,10 @@ dependencies = [
     "undetected-chromedriver>=3.5.0",
     "selenium>=4.9.0",
     "curl-cffi>=0.5.5",
+    # gui.py's splash/window icon loader prefers a LANCZOS resize; without
+    # this declared dependency a frozen build silently falls back to Tk
+    # subsampling (or, historically, the native 1024px image).
+    "Pillow>=10.0",
 ]
 
 [tool.pytest.ini_options]
