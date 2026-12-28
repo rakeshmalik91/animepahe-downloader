@@ -36,6 +36,11 @@ USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTM
 # Extraction settings
 REDIRECT_WAIT_TIME = 5                  # Seconds to wait on pahe.win gateway
 FORCE_IPV4 = False                       # Fix for Connection Reset issues on some networks
+ENABLE_CUSTOM_DNS = True                 # Resolve hostnames via DNS-over-HTTPS (DoH) below; falls back to OS DNS
+DNS_SERVERS = [
+    "https://dns.google/resolve",        # Google DoH (JSON API)
+    "https://cloudflare-dns.com/dns-query",  # Cloudflare DoH (JSON API)
+]
 OPEN_BROWSER_ON_FAIL = False            # Open direct link in browser if download fails
 AUTO_SKIP_DAYS = 90                     # Stop checking anime with no new episodes for this many days
 AUTO_REJECT_LANGUAGE_FALLBACK = True    # If true, auto-select 'no' when asked to download a different language
