@@ -16,6 +16,7 @@ A powerful set of scripts and modules designed to automate the process of tracki
 - **Customizable Quality**: Supports 360p, 720p, and 1080p downloads.
 - **Audio Options**: Toggle between English Dub (`en`) and Japanese Sub (`jap`).
 - **Mirror Support**: Automatically rotates through available AnimePahe and Kwik mirrors to ensure high availability.
+- **Resilient Networking (DoH, ECH & Proxy)**: Uses `curl_cffi` with configurable DNS-over-HTTPS (`ENABLE_CUSTOM_DNS`), TLS 1.3 Encrypted Client Hello (`ENABLE_ECH`), optional `PROXY_URL`, and DoH-enabled Chrome fallback to handle ISP DNS poisoning, SNI resets, and Cloudflare TLS checks. See [`docs/networking.md`](docs/networking.md).
 - **Database Persistence**: Uses a local SQLite database (`tracking.db`) to remember tracked folders and avoid duplicate downloads.
 
 - **Modern Desktop GUI**: A standalone desktop GUI (`gui.py`) with real-time log output, mirror health monitoring, database tracking manager, and interactive prompts.
@@ -54,6 +55,7 @@ python animepahe_download.py
 - `gui.py`: Standalone Desktop Graphical User Interface script.
 - `config.py`: Local settings including base download paths, default quality, and mirror lists.
 - `media/`: Application assets including `app_icon.ico`, `app_icon.png`, and UI screenshots.
+- `docs/`: Technical documentation — [`database.md`](docs/database.md) (SQLite schema & persistence) and [`networking.md`](docs/networking.md) (DoH, ECH, proxy & mirror diagnostics).
 - `tracking.db`: Database file tracking which anime IDs map to which local folders.
 - `modules/`: Contains the core logic for web scraping, database management, and download processing.
 - `animepahe_download.bat`: A convenient shortcut for running the downloader on Windows.

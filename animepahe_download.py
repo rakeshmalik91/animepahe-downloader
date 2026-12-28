@@ -78,7 +78,7 @@ if config.FORCE_IPV4:
 from modules.dns_resolver import install_custom_dns
 install_custom_dns()
 
-from modules.utils import log_debug, normalize_path, ensure_working_mirror, ensure_working_kwik_mirror, ensure_working_jikan_mirror, prompt_user, ensure_folder_year, format_anime_folder_name, is_season_folder_name, parse_year_tag
+from modules.utils import log_debug, normalize_path, create_http_client, ensure_working_mirror, ensure_working_kwik_mirror, ensure_working_jikan_mirror, prompt_user, ensure_folder_year, format_anime_folder_name, is_season_folder_name, parse_year_tag
 from modules.db import init_db, get_folder_by_id, get_tracked, save_tracked, cleanup_db, cleanup_empty_folders
 from modules.scraper import search_anime
 from modules.processor import process_one_folder, retry_failed_tasks
@@ -142,11 +142,7 @@ def main(cli_args=None):
 
     if args.format_years:
         tqdm.write(f"Formatting year tags for anime folders in: {config.BASE_DOWNLOAD_DIR}", file=sys.stdout)
-        proxy_url = (getattr(config, "PROXY_URL", "") or "").strip() or None
-        client_kwargs = {"timeout": 15, "follow_redirects": True}
-        if proxy_url:
-            client_kwargs["proxy"] = proxy_url
-        client = httpx.Client(**client_kwargs)
+        client = create_http_client(timeout=15)
         try:
             if os.path.exists(config.BASE_DOWNLOAD_DIR):
                 dirs = [d for d in os.listdir(config.BASE_DOWNLOAD_DIR) if os.path.isdir(os.path.join(config.BASE_DOWNLOAD_DIR, d))]
@@ -221,12 +217,7 @@ def main(cli_args=None):
             tqdm.write("Error: Invalid episode format. Use e.g. 1,3,5-10", file=sys.stdout)
             return
 
-    transport = httpx.HTTPTransport(local_address="0.0.0.0") if config.FORCE_IPV4 else None
-    proxy_url = (getattr(config, "PROXY_URL", "") or "").strip() or None
-    client_kwargs = {"http2": True, "transport": transport, "timeout": 15, "follow_redirects": True}
-    if proxy_url:
-        client_kwargs["proxy"] = proxy_url
-    client = httpx.Client(**client_kwargs)
+    client = create_http_client(timeout=15)
     
     # Initialize headers/cookies with first available URL as fallback
     temp_url = config.ANIMEPAHE_URLS[0]

@@ -114,6 +114,24 @@ def _get_browser_cookies_unlocked(url, extra_url=None):
     import tempfile
     import shutil
     temp_dl_dir = tempfile.mkdtemp(prefix="animepahe_temp_")
+    temp_profile_dir = None
+    if getattr(config, "ENABLE_CUSTOM_DNS", False):
+        try:
+            import json
+            from .dns_resolver import get_doh_wire_url
+            temp_profile_dir = tempfile.mkdtemp(prefix="animepahe_profile_")
+            local_state_path = os.path.join(temp_profile_dir, "Local State")
+            with open(local_state_path, "w", encoding="utf-8") as f:
+                json.dump({
+                    "dns_over_https": {
+                        "mode": "secure",
+                        "templates": get_doh_wire_url(),
+                    }
+                }, f)
+            options.add_argument(f"--user-data-dir={temp_profile_dir}")
+            log_debug(f"Configured Chrome DoH profile: {get_doh_wire_url()}")
+        except Exception as doh_err:
+            log_debug(f"Failed to configure Chrome DoH profile: {doh_err}")
     prefs = {
         "download.default_directory": temp_dl_dir,
         "download.prompt_for_download": False,
@@ -309,6 +327,8 @@ def _get_browser_cookies_unlocked(url, extra_url=None):
         try:
             import shutil
             shutil.rmtree(temp_dl_dir, ignore_errors=True)
+            if temp_profile_dir:
+                shutil.rmtree(temp_profile_dir, ignore_errors=True)
         except: pass
 
 def resolve_kwik_direct(kwik_url, referer, retry_with_browser=True):

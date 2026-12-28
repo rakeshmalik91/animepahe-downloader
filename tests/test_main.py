@@ -94,7 +94,7 @@ class TestMain(unittest.TestCase):
         animepahe_download.main()
         self.mock_ensure_mirror.assert_not_called()
 
-    @patch("httpx.Client")
+    @patch("animepahe_download.create_http_client")
     def test_main_mirror_failure(self, mock_client):
         sys.argv = ["animepahe_download.py", "Frieren"]
         self.mock_ensure_mirror.return_value = False
@@ -102,7 +102,7 @@ class TestMain(unittest.TestCase):
         animepahe_download.main()
         self.mock_search.assert_not_called()
 
-    @patch("httpx.Client")
+    @patch("animepahe_download.create_http_client")
     def test_main_specific_name_already_tracked(self, mock_client):
         sys.argv = ["animepahe_download.py", "Frieren"]
         
@@ -118,7 +118,7 @@ class TestMain(unittest.TestCase):
             "720p", None, episodes_filter=None, parallel=ANY
         )
 
-    @patch("httpx.Client")
+    @patch("animepahe_download.create_http_client")
     def test_main_specific_name_untracked_search(self, mock_client):
         sys.argv = ["animepahe_download.py", "Frieren"]
         self.mock_get_tracked.return_value = None
@@ -141,7 +141,7 @@ class TestMain(unittest.TestCase):
             "anime_123", "Frieren Title", True
         )
 
-    @patch("httpx.Client")
+    @patch("animepahe_download.create_http_client")
     def test_main_high_distance_prompt_yes(self, mock_client):
         sys.argv = ["animepahe_download.py", "Frieren"]
         self.mock_get_tracked.return_value = None
@@ -159,7 +159,7 @@ class TestMain(unittest.TestCase):
             ANY, ANY, episodes_filter=ANY, parallel=ANY
         )
 
-    @patch("httpx.Client")
+    @patch("animepahe_download.create_http_client")
     def test_main_all_seasons_y(self, mock_client):
         sys.argv = ["animepahe_download.py", "Frieren", "--all-seasons", "-y"]
         
@@ -178,7 +178,7 @@ class TestMain(unittest.TestCase):
         self.assertEqual(self.mock_process_folder.call_count, 2)
         self.assertEqual(self.mock_save_tracked.call_count, 2)
 
-    @patch("httpx.Client")
+    @patch("animepahe_download.create_http_client")
     def test_main_more_seasons_library_scan(self, mock_client):
         sys.argv = ["animepahe_download.py", "--more-seasons"]
         
@@ -224,7 +224,7 @@ class TestMain(unittest.TestCase):
             ANY, ANY, episodes_filter=ANY, parallel=ANY
         )
 
-    @patch("httpx.Client")
+    @patch("animepahe_download.create_http_client")
     def test_main_full_library_scan_tracked(self, mock_client):
         sys.argv = ["animepahe_download.py"]
         
@@ -246,7 +246,7 @@ class TestMain(unittest.TestCase):
             ANY, ANY, episodes_filter=ANY, parallel=ANY
         )
 
-    @patch("httpx.Client")
+    @patch("animepahe_download.create_http_client")
     @patch("modules.my_idm.get_pending_download_count", return_value=0)
     def test_main_no_my_idm_launch_when_no_pending(self, mock_count, mock_client):
         from modules import my_idm
@@ -263,7 +263,7 @@ class TestMain(unittest.TestCase):
         self.assertEqual(my_idm.get_pending_download_count(), 0)
         config.USE_MY_IDM = False
 
-    @patch("httpx.Client")
+    @patch("animepahe_download.create_http_client")
     @patch("modules.my_idm.get_pending_download_count", return_value=2)
     @patch("modules.my_idm.launch_my_idm", return_value=(True, "Launched"))
     def test_main_launches_my_idm_when_pending(self, mock_launch, mock_count, mock_client):
@@ -277,21 +277,21 @@ class TestMain(unittest.TestCase):
         mock_launch.assert_called_once()
         config.USE_MY_IDM = False
 
-    @patch("httpx.Client")
+    @patch("animepahe_download.create_http_client")
     def test_main_retry_failed_flag(self, mock_client):
         sys.argv = ["animepahe_download.py", "--retry-failed"]
         animepahe_download.main()
         self.mock_retry_failed.assert_called_once_with(mock_client.return_value, quality=config.DEFAULT_QUALITY, lang=None, parallel=config.DEFAULT_PARALLEL_DOWNLOADS)
         self.mock_process_folder.assert_not_called()
 
-    @patch("httpx.Client")
+    @patch("animepahe_download.create_http_client")
     def test_main_default_scan_retries_failed_tasks(self, mock_client):
         sys.argv = ["animepahe_download.py"]
         self.mock_walk.return_value = []
         animepahe_download.main()
         self.mock_retry_failed.assert_called_once_with(mock_client.return_value, quality=config.DEFAULT_QUALITY, lang=None, parallel=config.DEFAULT_PARALLEL_DOWNLOADS)
 
-    @patch("httpx.Client")
+    @patch("animepahe_download.create_http_client")
     def test_main_manual_year_passed_to_process_folder(self, mock_client):
         sys.argv = ["animepahe_download.py", "Overgeared", "-y", "2026"]
         self.mock_get_tracked.return_value = None
@@ -307,7 +307,7 @@ class TestMain(unittest.TestCase):
             "720p", None, episodes_filter=None, parallel=ANY, manual_year="2026"
         )
 
-    @patch("httpx.Client")
+    @patch("animepahe_download.create_http_client")
     @patch("tqdm.tqdm.write")
     def test_main_manual_year_library_scan_rejected(self, mock_write, mock_client):
         sys.argv = ["animepahe_download.py", "--year", "2026"]
@@ -316,7 +316,7 @@ class TestMain(unittest.TestCase):
         calls = [str(call) for call in mock_write.call_args_list]
         self.assertTrue(any("only works for single anime download" in c or "only be used for single anime download" in c for c in calls))
 
-    @patch("httpx.Client")
+    @patch("animepahe_download.create_http_client")
     def test_main_legacy_standalone_y_flag_acts_as_yes(self, mock_client):
         sys.argv = ["animepahe_download.py", "Frieren", "-y"]
         self.mock_get_tracked.return_value = None

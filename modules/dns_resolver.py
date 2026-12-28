@@ -42,6 +42,27 @@ def clear_dns_cache():
         _DNS_CACHE.clear()
 
 
+def get_doh_wire_url(doh_urls=None) -> str:
+    """Return an RFC 8484 wireformat DoH URL for libcurl (CURLOPT_DOH_URL) and Chrome.
+
+    Translates Google's JSON endpoint (/resolve) to its wireformat endpoint (/dns-query).
+    Falls back to Cloudflare DoH if none are configured.
+    """
+    if doh_urls is None:
+        doh_urls = getattr(config, "DNS_SERVERS", [])
+    for url in doh_urls or []:
+        u = (url or "").strip()
+        if not u:
+            continue
+        if "/dns-query" in u:
+            return u
+    for url in doh_urls or []:
+        u = (url or "").strip()
+        if "dns.google/resolve" in u:
+            return u.replace("/resolve", "/dns-query")
+    return "https://cloudflare-dns.com/dns-query"
+
+
 def resolve_host_doh(hostname: str, rtype: str = "A", doh_urls=None, timeout: float = 5.0):
     """Resolve hostname via configured DNS-over-HTTPS (JSON) endpoints.
 

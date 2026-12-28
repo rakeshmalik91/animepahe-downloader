@@ -37,6 +37,7 @@ USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTM
 REDIRECT_WAIT_TIME = 5                  # Seconds to wait on pahe.win gateway
 FORCE_IPV4 = False                       # Fix for Connection Reset issues on some networks
 ENABLE_CUSTOM_DNS = True                 # Resolve hostnames via DNS-over-HTTPS (DoH) below; falls back to OS DNS
+ENABLE_ECH = True                        # Use curl_cffi with DoH + TLS 1.3 ECH to bypass ISP SNI resets & TLS blocks
 DNS_SERVERS = [
     "https://dns.google/resolve",        # Google DoH (JSON API)
     "https://cloudflare-dns.com/dns-query",  # Cloudflare DoH (JSON API)

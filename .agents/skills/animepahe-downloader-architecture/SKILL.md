@@ -13,12 +13,13 @@ AnimePahe and its primary video host (Kwik) are heavily guarded by Cloudflare an
 
 ### **Tier 1: Intelligent Headless Scraping**
 - Uses `cloudscraper` and/or `curl_cffi`, matching modern TLS and JA3 fingerprints.
-- Deliberately spoofs standard browser fingerprints (e.g., Firefox on Windows) to look legitimate and bypass standard checks natively.
-- Global network calls (managed via `httpx.Client`) are continuously injected with the bypass tokens, including the `__ddg2_` cookie, User-Agents, and referrers derived dynamically from active mirrors.
+- Deliberately spoofs standard browser fingerprints (e.g., Chrome/Firefox on Windows) to look legitimate and bypass standard checks natively.
+- Global network calls are created via `create_http_client()` in `modules/utils.py` (using `curl_cffi.requests.Session` with `impersonate="chrome"`, `CurlOpt.DOH_URL`, `CurlOpt.ECH="true"`, optional `FORCE_IPV4`, and optional `PROXY_URL`, falling back to `httpx.Client` when `ENABLE_ECH=False` or `curl_cffi` is unavailable) and continuously injected with bypass tokens, including the `__ddg2_` cookie, User-Agents, and referrers derived dynamically from active mirrors.
+- `modules/dns_resolver.py` hooks `socket.getaddrinfo` via DoH (`ENABLE_CUSTOM_DNS`) for non-`curl_cffi` sockets and provides `get_doh_wire_url()` (RFC 8484 wireformat DoH) for `libcurl` and Chrome. See `docs/networking.md`.
 
 ### **Tier 2: Interactive Browser Fallback (Selenium)**
 - If headless scraping hits an impenetrable challenge (`Cloudflare`, `Just a moment`, or `Verify` titles appear in the response payload), the script triggers `get_browser_cookies()`.
-- This spins up a temporary, visible Selenium webdriver instance.
+- This spins up a temporary, visible Selenium webdriver instance (with a temporary `--user-data-dir` pre-seeded with Chrome `dns_over_https` `Local State` when `ENABLE_CUSTOM_DNS=True`).
 - It pauses and allows the user/system to resolve the Javascript challenge or Captcha.
 - Once the page unblocks, the script intercepts and extracts the active, pre-authorized cookies (for both base domains and CDNs) along with the User-Agent, caches them, and resumes execution headlessly using this newly validated session.
 

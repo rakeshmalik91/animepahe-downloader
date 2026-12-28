@@ -25,7 +25,7 @@ from datetime import datetime
 # Local imports
 import config
 from modules.db import init_db, get_tracked, save_tracked, save_setting, get_setting, clear_sessions
-from modules.utils import set_prompt_handler, log_debug, ensure_working_mirror, ensure_working_kwik_mirror, ensure_working_jikan_mirror, ensure_working_anilist_mirror, ensure_working_kitsu_mirror, register_mirror_callback
+from modules.utils import set_prompt_handler, log_debug, create_http_client, ensure_working_mirror, ensure_working_kwik_mirror, ensure_working_jikan_mirror, ensure_working_anilist_mirror, ensure_working_kitsu_mirror, register_mirror_callback
 from modules.browser_embed import register_container_hwnd, resize_current_embedded
 import animepahe_download
 
@@ -1238,13 +1238,7 @@ class AnimePaheGUI:
 
     def check_mirrors_background(self):
         try:
-            import httpx
-            transport = httpx.HTTPTransport(local_address="0.0.0.0") if getattr(config, 'FORCE_IPV4', False) else None
-            proxy_url = (getattr(config, "PROXY_URL", "") or "").strip() or None
-            client_kwargs = {"http2": True, "transport": transport, "timeout": 10, "follow_redirects": True}
-            if proxy_url:
-                client_kwargs["proxy"] = proxy_url
-            client = httpx.Client(**client_kwargs)
+            client = create_http_client(timeout=10)
 
             ap_ok = ensure_working_mirror(client, verbose=False)
             kw_ok = ensure_working_kwik_mirror(client, verbose=False)

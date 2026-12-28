@@ -87,6 +87,59 @@ class TestDnsResolver(unittest.TestCase):
         finally:
             config.PROXY_URL = orig_proxy
 
+    def test_get_doh_wire_url(self):
+        self.assertEqual(
+            dns_resolver.get_doh_wire_url(["https://dns.google/resolve", "https://cloudflare-dns.com/dns-query"]),
+            "https://cloudflare-dns.com/dns-query",
+        )
+        self.assertEqual(
+            dns_resolver.get_doh_wire_url(["https://dns.google/resolve"]),
+            "https://dns.google/dns-query",
+        )
+        self.assertEqual(
+            dns_resolver.get_doh_wire_url([]),
+            "https://cloudflare-dns.com/dns-query",
+        )
+
+    def test_create_http_client_uses_curl_cffi_with_ech_and_doh(self):
+        from curl_cffi import CurlOpt
+        from modules.utils import create_http_client
+
+        orig_ech = getattr(config, "ENABLE_ECH", True)
+        orig_proxy = getattr(config, "PROXY_URL", "")
+        config.ENABLE_ECH = True
+        config.ENABLE_CUSTOM_DNS = True
+        config.DNS_SERVERS = ["https://dns.google/resolve", "https://cloudflare-dns.com/dns-query"]
+        config.FORCE_IPV4 = True
+        config.PROXY_URL = "http://127.0.0.1:7890"
+        try:
+            with patch("curl_cffi.requests.Session") as mock_session:
+                create_http_client(timeout=12)
+            kwargs = mock_session.call_args.kwargs
+            self.assertEqual(kwargs.get("impersonate"), "chrome")
+            self.assertEqual(kwargs.get("timeout"), 12)
+            self.assertEqual(kwargs.get("proxies"), {"http": "http://127.0.0.1:7890", "https": "http://127.0.0.1:7890"})
+            opts = kwargs.get("curl_options") or {}
+            self.assertEqual(opts.get(CurlOpt.ECH), "true")
+            self.assertEqual(opts.get(CurlOpt.DOH_URL), "https://cloudflare-dns.com/dns-query")
+            self.assertEqual(opts.get(CurlOpt.IPRESOLVE), 1)
+        finally:
+            config.ENABLE_ECH = orig_ech
+            config.PROXY_URL = orig_proxy
+
+    def test_create_http_client_falls_back_to_httpx_when_ech_disabled(self):
+        from modules.utils import create_http_client
+
+        orig_ech = getattr(config, "ENABLE_ECH", True)
+        config.ENABLE_ECH = False
+        try:
+            with patch("modules.utils.httpx.Client") as mock_httpx:
+                create_http_client(timeout=9)
+            mock_httpx.assert_called_once()
+            self.assertEqual(mock_httpx.call_args.kwargs.get("timeout"), 9)
+        finally:
+            config.ENABLE_ECH = orig_ech
+
 
 if __name__ == "__main__":
     unittest.main()

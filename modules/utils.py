@@ -66,6 +66,56 @@ def notify_mirror_update(site_type, is_ok, url=None):
 
 _mirror_check_lock = threading.Lock()
 
+def create_http_client(timeout=15):
+    """Create the shared HTTP client.
+
+    When ENABLE_ECH is True and curl_cffi is available, returns a Chrome-impersonating
+    curl_cffi Session configured with DoH + TLS 1.3 Encrypted Client Hello (ECH) so
+    ISP SNI resets and Cloudflare TLS-fingerprint blocks are avoided.
+    Falls back to httpx.Client otherwise.
+    """
+    proxy_url = (getattr(config, "PROXY_URL", "") or "").strip() or None
+    force_ipv4 = bool(getattr(config, "FORCE_IPV4", False))
+    enable_doh = bool(getattr(config, "ENABLE_CUSTOM_DNS", False))
+    enable_ech = bool(getattr(config, "ENABLE_ECH", True))
+
+    if enable_ech:
+        try:
+            from curl_cffi import requests as curl_requests, CurlOpt
+            from .dns_resolver import get_doh_wire_url
+
+            curl_options = {
+                CurlOpt.ECH: "true",
+            }
+            if enable_doh:
+                curl_options[CurlOpt.DOH_URL] = get_doh_wire_url()
+            if force_ipv4:
+                curl_options[CurlOpt.IPRESOLVE] = 1  # CURL_IPRESOLVE_V4
+
+            session_kwargs = {
+                "impersonate": "chrome",
+                "curl_options": curl_options,
+                "timeout": timeout,
+            }
+            if proxy_url:
+                session_kwargs["proxies"] = {"http": proxy_url, "https": proxy_url}
+
+            session = curl_requests.Session(**session_kwargs)
+            log_debug(
+                f"Created curl_cffi HTTP client (ECH=true, DoH={curl_options.get(CurlOpt.DOH_URL, 'off')}, "
+                f"IPv4={force_ipv4}, proxy={'on' if proxy_url else 'off'})"
+            )
+            return session
+        except Exception as e:
+            log_debug(f"Falling back to httpx.Client (curl_cffi unavailable): {e}")
+
+    transport = httpx.HTTPTransport(local_address="0.0.0.0") if force_ipv4 else None
+    client_kwargs = {"http2": True, "transport": transport, "timeout": timeout, "follow_redirects": True}
+    if proxy_url:
+        client_kwargs["proxy"] = proxy_url
+    return httpx.Client(**client_kwargs)
+
+
 def load_animepahe_session_to_client(client, target_domain=None):
     """Loads cached Cloudflare session cookies and User-Agent from DB to the httpx client."""
     from .db import get_animepahe_session
@@ -83,7 +133,7 @@ def load_animepahe_session_to_client(client, target_domain=None):
                     pass
 
             for c in cookies:
-                domain = c.get('domain')
+                domain = c.get('domain') or ""
                 try:
                     client.cookies.set(c['name'], c['value'], domain=domain)
                 except Exception:
@@ -238,11 +288,12 @@ def _ensure_working_site_mirror(client, site_type, verbose=False, exclude_mirror
             except Exception as e:
                 err_str = str(e)
                 if verbose:
-                    if "10054" in err_str or "forcibly closed" in err_str.lower() or "connection reset" in err_str.lower():
+                    err_low = err_str.lower()
+                    if "10054" in err_str or "forcibly closed" in err_low or "connection reset" in err_low or "connection was reset" in err_low:
                         tqdm.write("FAIL (connection reset / possible ISP TLS block)", file=sys.stdout)
-                    elif "timed out" in err_str.lower() or "timeout" in err_str.lower():
+                    elif "timed out" in err_low or "timeout" in err_low:
                         tqdm.write("FAIL (timed out / possible DNS block)", file=sys.stdout)
-                    elif "CERTIFICATE_VERIFY_FAILED" in err_str:
+                    elif "CERTIFICATE_VERIFY_FAILED" in err_str or "ssl certificate" in err_low:
                         tqdm.write("FAIL (SSL certificate error)", file=sys.stdout)
                     else:
                         tqdm.write("FAIL", file=sys.stdout)
