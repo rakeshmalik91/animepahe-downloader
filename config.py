@@ -41,6 +41,7 @@ DNS_SERVERS = [
     "https://dns.google/resolve",        # Google DoH (JSON API)
     "https://cloudflare-dns.com/dns-query",  # Cloudflare DoH (JSON API)
 ]
+PROXY_URL = ""                           # Optional HTTP/HTTPS/SOCKS5 proxy (e.g. "http://127.0.0.1:7890"); empty = off
 OPEN_BROWSER_ON_FAIL = False            # Open direct link in browser if download fails
 AUTO_SKIP_DAYS = 90                     # Stop checking anime with no new episodes for this many days
 AUTO_REJECT_LANGUAGE_FALLBACK = True    # If true, auto-select 'no' when asked to download a different language

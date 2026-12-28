@@ -142,7 +142,11 @@ def main(cli_args=None):
 
     if args.format_years:
         tqdm.write(f"Formatting year tags for anime folders in: {config.BASE_DOWNLOAD_DIR}", file=sys.stdout)
-        client = httpx.Client(timeout=15, follow_redirects=True)
+        proxy_url = (getattr(config, "PROXY_URL", "") or "").strip() or None
+        client_kwargs = {"timeout": 15, "follow_redirects": True}
+        if proxy_url:
+            client_kwargs["proxy"] = proxy_url
+        client = httpx.Client(**client_kwargs)
         try:
             if os.path.exists(config.BASE_DOWNLOAD_DIR):
                 dirs = [d for d in os.listdir(config.BASE_DOWNLOAD_DIR) if os.path.isdir(os.path.join(config.BASE_DOWNLOAD_DIR, d))]
@@ -218,7 +222,11 @@ def main(cli_args=None):
             return
 
     transport = httpx.HTTPTransport(local_address="0.0.0.0") if config.FORCE_IPV4 else None
-    client = httpx.Client(http2=True, transport=transport, timeout=15, follow_redirects=True)
+    proxy_url = (getattr(config, "PROXY_URL", "") or "").strip() or None
+    client_kwargs = {"http2": True, "transport": transport, "timeout": 15, "follow_redirects": True}
+    if proxy_url:
+        client_kwargs["proxy"] = proxy_url
+    client = httpx.Client(**client_kwargs)
     
     # Initialize headers/cookies with first available URL as fallback
     temp_url = config.ANIMEPAHE_URLS[0]

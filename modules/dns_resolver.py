@@ -70,14 +70,17 @@ def resolve_host_doh(hostname: str, rtype: str = "A", doh_urls=None, timeout: fl
         if cached and cached[0] > now:
             return list(cached[1])
 
+    proxy_url = (getattr(config, "PROXY_URL", "") or "").strip() or None
     for url in doh_urls:
         try:
-            resp = httpx.get(
-                url,
-                params={"name": hostname, "type": rtype.upper()},
-                headers={"Accept": "application/dns-json"},
-                timeout=timeout,
-            )
+            get_kwargs = {
+                "params": {"name": hostname, "type": rtype.upper()},
+                "headers": {"Accept": "application/dns-json"},
+                "timeout": timeout,
+            }
+            if proxy_url:
+                get_kwargs["proxy"] = proxy_url
+            resp = httpx.get(url, **get_kwargs)
             if resp.status_code != 200:
                 continue
             data = resp.json()

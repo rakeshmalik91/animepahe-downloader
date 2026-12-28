@@ -1240,7 +1240,11 @@ class AnimePaheGUI:
         try:
             import httpx
             transport = httpx.HTTPTransport(local_address="0.0.0.0") if getattr(config, 'FORCE_IPV4', False) else None
-            client = httpx.Client(http2=True, transport=transport, timeout=10, follow_redirects=True)
+            proxy_url = (getattr(config, "PROXY_URL", "") or "").strip() or None
+            client_kwargs = {"http2": True, "transport": transport, "timeout": 10, "follow_redirects": True}
+            if proxy_url:
+                client_kwargs["proxy"] = proxy_url
+            client = httpx.Client(**client_kwargs)
 
             ap_ok = ensure_working_mirror(client, verbose=False)
             kw_ok = ensure_working_kwik_mirror(client, verbose=False)

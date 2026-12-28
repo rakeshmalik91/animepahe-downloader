@@ -73,6 +73,20 @@ class TestDnsResolver(unittest.TestCase):
         config.ENABLE_CUSTOM_DNS = False
         self.assertFalse(dns_resolver.install_custom_dns())
 
+    def test_resolve_host_doh_uses_proxy_when_configured(self):
+        orig_proxy = getattr(config, "PROXY_URL", "")
+        config.PROXY_URL = "http://127.0.0.1:7890"
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.json.return_value = {"Answer": [{"type": 1, "data": "104.21.37.233", "TTL": 300}]}
+        try:
+            with patch("modules.dns_resolver.httpx.get", return_value=mock_resp) as mock_get:
+                ips = dns_resolver.resolve_host_doh("proxy-test.example", "A")
+            self.assertEqual(ips, ["104.21.37.233"])
+            self.assertEqual(mock_get.call_args.kwargs.get("proxy"), "http://127.0.0.1:7890")
+        finally:
+            config.PROXY_URL = orig_proxy
+
 
 if __name__ == "__main__":
     unittest.main()

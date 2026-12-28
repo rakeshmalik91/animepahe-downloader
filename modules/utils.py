@@ -236,7 +236,16 @@ def _ensure_working_site_mirror(client, site_type, verbose=False, exclude_mirror
                 else:
                     if verbose: tqdm.write(f"FAIL ({res.status_code})", file=sys.stdout)
             except Exception as e:
-                if verbose: tqdm.write("FAIL", file=sys.stdout)
+                err_str = str(e)
+                if verbose:
+                    if "10054" in err_str or "forcibly closed" in err_str.lower() or "connection reset" in err_str.lower():
+                        tqdm.write("FAIL (connection reset / possible ISP TLS block)", file=sys.stdout)
+                    elif "timed out" in err_str.lower() or "timeout" in err_str.lower():
+                        tqdm.write("FAIL (timed out / possible DNS block)", file=sys.stdout)
+                    elif "CERTIFICATE_VERIFY_FAILED" in err_str:
+                        tqdm.write("FAIL (SSL certificate error)", file=sys.stdout)
+                    else:
+                        tqdm.write("FAIL", file=sys.stdout)
                 log_debug(f"{display_name} mirror {mirror} failed: {e}")
                 continue
         
