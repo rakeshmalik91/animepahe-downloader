@@ -2,8 +2,9 @@ name: Release
 
 # Builds AnimePahe Downloader for Windows, Linux, and macOS and publishes
 # portable archives to a GitHub Release. Manual trigger only: run it from
-# the Actions tab (or `gh workflow run release.yml`). It always builds the
-# latest commit on main and never runs automatically on pushes or tags.
+# the Actions tab (or `gh workflow run release.yml`). It builds the latest
+# commit on whatever branch the dispatch targets (default branch by default)
+# and never runs automatically on pushes or tags.
 # Once verify and all builds pass, publish moves/creates the tag at that
 # commit and replaces any existing release for that tag.
 #
@@ -57,18 +58,14 @@ jobs:
       - name: Resolve tag and version
         id: resolve
         env:
-          REF_NAME: ${{ github.ref_name }}
           INPUT_VERSION: ${{ inputs.version }}
           INPUT_PRERELEASE: ${{ inputs.prerelease }}
           INPUT_DRAFT: ${{ inputs.draft }}
         run: |
           set -euo pipefail
           input="$(printf '%s' "${INPUT_VERSION:-}" | tr -d '[:space:]')"
-          # Manual dispatch only, always from the latest commit on main.
-          if [ "$REF_NAME" != "main" ]; then
-            echo "::error::Releases must be dispatched from main, not '$REF_NAME'."
-            exit 1
-          fi
+          # Manual dispatch; any branch may be targeted. The tag is derived
+          # from the commit the dispatch ran on.
           if [ -n "$input" ]; then
             tag="$input"
           else
